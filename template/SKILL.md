@@ -65,8 +65,8 @@ something still seems missing, tell the developer what you looked for and where,
 
 Each rule links its backing section; read it when the rule applies.
 
-- Write two enums by hand, one of states and one of transition identifiers. GraphMaquina derives no identifier from an
-  action name, a method name or a destination.
+- Write three enums by hand: states, transition identifiers and rejection reasons. GraphMaquina derives no identifier
+  from an action name, a method name or a destination.
   [TicketTransition.java](references/quickstart.md#tickettransitionjava)
 - The generator writes the vocabulary before javac runs, and the processor writes the runtime classes during
   compilation; for the quickstart, `TicketsGraph`, `TicketRefs` and `TicketActionsRefs`, then `TicketsRuntime` and
@@ -79,7 +79,7 @@ Each rule links its backing section; read it when the rule applies.
   entity, and a null state aborts the call. The runtime calls the state setter at commit; action code never calls it.
   [Ticket.java](references/quickstart.md#ticketjava),
   [initialize and protect state](references/commit-and-persistence.md#initialize-and-protect-state)
-- Give each machine its own package, with its interface, its two enums, its bindings and the types only it uses. A
+- Give each machine its own package, with its interface, its enums, its bindings and the types only it uses. A
   set of machines from several packages, and what they share, go in their parent package. Where machines share a
   package, propose the move.
 - An edge is keyed by its origin and its identifier. Two declarations of one key are `SG102`, even with different
@@ -94,13 +94,13 @@ Each rule links its backing section; read it when the rule applies.
   a cycle.
   Every state is reachable from `initial`, and every state that is not terminal has an outgoing edge.
   [Structural rules](references/graph-model.md#structural-rules)
-- Give every state that is not terminal a `StatePolicy` with its `otherwise` reason (`SG701`), and word the refusal of
-  one identifier with `Reject`. An edge and a `Reject` for the same key are `SG702`.
+- Declare one enum of rejection reasons per machine, `implements RejectionReason`, name it in
+  `@GenerateGraphApi(reasons = ...)` and give each constant its `text()`. Policies, `Reject` and guards take its
+  constants, never a `String`, and callers `switch` on the one `reason(Class)` answers; never compare the text.
+  [Refuse with data](references/guard-evidence.md#refuse-with-data)
+- Give every state that is not terminal a `StatePolicy` with its `otherwise` reason (`SG701`), and give one
+  identifier its own with `Reject`. An edge and a `Reject` for the same key are `SG702`.
   [Policies](references/graph-model.md#policies-every-node-answers)
-- Declare every text an annotation takes, the `otherwise` of a `StatePolicy` and the `reason` of a `Reject`, as a
-  `String` constant inside the machine interface, and reference it, never as a raw string literal.
-  An annotation on the interface declaration cannot see the interface's members by simple name, so qualify the
-  constant with the interface name or import it statically.
 - Keep a guard's I/O in the guard, not before the call: share a service's answer with `ctx.memo`, let its failure
   reach the caller with `propagates`, read the time with `ctx.now()`. [Guard evidence](references/guard-evidence.md)
 - An action that can return `ActionOutcome.failed(...)` needs a route: a recovery rule for its failure kind, or an
@@ -136,11 +136,11 @@ Each rule links its backing section; read it when the rule applies.
 1. If the project has no GraphMaquina yet, configure Gradle or Maven with version {{version}} as
    [install and configure the build](references/installation.md) shows.
 2. Model the machine with the developer: the states, the initial one and the final ones; every edge as identifier,
-   origin and destination; its guards, its action and its failure route; the reason each state gives for what it
-   refuses; and the intended cycles. Ask when the domain is ambiguous instead of guessing. A one-step graph over a
+   origin and destination; its guards, its action and its failure route; the reasons states and guards refuse
+   with; and the intended cycles. Ask when the domain is ambiguous instead of guessing. A one-step graph over a
    never-stored object with an invented identity is a predicate: ask first
    ([stable identity](references/commit-and-persistence.md#stable-identity)).
-3. Write the files in the shape of the [quickstart](references/quickstart.md): the two enums; the entity, with
+3. Write the files in the shape of the [quickstart](references/quickstart.md): the enums; the entity, with
    `@GraphProperty` on its state and its identity; a bindings class with `@GraphAction`, `@GraphGuard` and
    `@GraphHook` methods, whose signatures are in [method signatures](references/graph-model.md#method-signatures);
    the `@GenerateGraphApi` interface that extends `Machine` and carries the generated `Definition`, `StatePolicy`,
@@ -165,8 +165,8 @@ Done when the build passes with no `SG` diagnostic and the tests of section 8 pa
 3. Make the change and rebuild: renamed declarations regenerate their symbols, and javac names the handwritten
    references to fix ([IDE workflow](references/generation.md#ide-workflow)). Before adding a feature the machine does
    not use yet, such as a recovery rule or an automatic edge, find its page as section 9 says. Keep the build and the
-   tests green, and test what changed as section 8 says. After an upgrade, replace the workarounds
-   [upgrading](references/upgrading.md) lists.
+   tests green, and test what changed as section 8 says. To upgrade, first follow
+   [upgrading](references/upgrading.md): old code may compile and be wrong.
 4. When the project has goldens or structural snapshots, regenerate them on purpose, as
    [reading and updating](references/testing.md#reading-and-updating) shows, review the diff, and tell the developer
    what changed in the graph.
@@ -236,8 +236,8 @@ following [its procedure](references/migrate-from-another-library.md#the-procedu
   - every guard rejection: `isRejectedByGuardNamed` with the guard's `...Refs.<Guard>.NAME`;
   - every choice: `chose` or `admittedNone` on its check;
   - every failure route: `isFailed()`, `hasFailureTransition` and `movedTo`;
-  - every policy answer of a state that is not terminal: `hasNoTransition()` and `hasReason` with the policy's exact
-    reason, both, or `rejects(id, reason)` on the definition's policy;
+  - every policy answer of a state that is not terminal: `hasNoTransition()` and `hasReason` with the policy's
+    constant, both, or `rejects(id, reason)` on the definition's policy;
   - at least one structure test: typed assertions on `definition()`, such as `hasInitial`, `hasTerminalsExactly` and
     `hasTransitionsExactly`, or `GraphSnapshots.assertMatches`, as
     [what each entry point checks](references/testing.md#what-each-entry-point-checks) and

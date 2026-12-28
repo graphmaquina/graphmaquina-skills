@@ -63,7 +63,7 @@ something still seems missing, tell the developer what you looked for and where,
 
 ## 3. Ground rules
 
-Each rule links its backing section; read it when the rule applies.
+Each rule links its section; read it when the rule applies.
 
 - Write three enums by hand: states, transition identifiers and rejection reasons. GraphMaquina derives no identifier
   from an action name, a method name or a destination.
@@ -96,7 +96,7 @@ Each rule links its backing section; read it when the rule applies.
   [Structural rules](references/graph-model.md#structural-rules)
 - Declare one enum of rejection reasons per machine, `implements RejectionReason`, name it in
   `@GenerateGraphApi(reasons = ...)` and give each constant its `text()`. Policies, `Reject` and guards take its
-  constants, never a `String`, and callers `switch` on the one `reason(Class)` answers; never compare the text.
+  constants, never a `String`, and callers `switch` on `reason(Class)`, which may be empty; never compare the text.
   [Refuse with data](references/guard-evidence.md#refuse-with-data)
 - Give every state that is not terminal a `StatePolicy` with its `otherwise` reason (`SG701`), and give one
   identifier its own with `Reject`. An edge and a `Reject` for the same key are `SG702`.
@@ -165,7 +165,7 @@ Done when the build passes with no `SG` diagnostic and the tests of section 8 pa
 3. Make the change and rebuild: renamed declarations regenerate their symbols, and javac names the handwritten
    references to fix ([IDE workflow](references/generation.md#ide-workflow)). Before adding a feature the machine does
    not use yet, such as a recovery rule or an automatic edge, find its page as section 9 says. Keep the build and the
-   tests green, and test what changed as section 8 says. To upgrade, first follow
+   tests green, and test what changed as section 8 says. To upgrade, follow this skill's
    [upgrading](references/upgrading.md): old code may compile and be wrong.
 4. When the project has goldens or structural snapshots, regenerate them on purpose, as
    [reading and updating](references/testing.md#reading-and-updating) shows, review the diff, and tell the developer

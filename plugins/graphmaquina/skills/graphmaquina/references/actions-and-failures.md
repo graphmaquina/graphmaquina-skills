@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Actions, guards and failure routes
 
@@ -24,14 +24,15 @@ The [quickstart](quickstart.md) shows synchronous actions and a guard. Actions r
 Guards receive `GuardContext<E, S, T>`, which exposes the entity, the identifier, both endpoints, read-only peer access,
 the same `input` accessors and `now()`, `memo(key, supplier)` for evidence several guards share, and a read-only
 `flow()`, as [guard evidence](guard-evidence.md) shows. It has no cascade API. Return `GuardResult.pass()` or
-`GuardResult.reject("reason")`, whose reason may not be blank (`IllegalArgumentException`). A guard that returns null,
-or an asynchronous one whose stage is null or completes with null, aborts the call with a `TransitionAbortedException`. A rejecting guard stops the edge before its action runs
-and produces `Rejected` with `RejectionKind.GUARD` and the guard's name. In a graph the DSL built, the guards of one
-edge have distinct names, so the name tells which one rejected: a generated guard is named by its member's simple name,
-and two guards of one name on an edge are refused with `SG105`. A definition assembled without the DSL is not checked
-for it. Guard code should be free of mutations and external side effects. A guard starts no call, but a synchronous
-guard may start a check of an entity that no enclosing call or check holds, as
-[check another machine from a guard](eligibility.md#check-another-machine-from-a-guard) shows.
+`GuardResult.reject(reason)`: a constant of an enum that implements `RejectionReason`, or a `RejectionDetail` that names
+one, whose text may not be blank (`IllegalArgumentException`). A guard that returns null, or an asynchronous one whose
+stage is null or completes with null, aborts the call with a `TransitionAbortedException`. A rejecting guard stops the
+edge before its action runs and produces `Rejected` with `RejectionKind.GUARD` and the guard's name. In a graph the DSL
+built, the guards of one edge have distinct names, so the name tells which one rejected: a generated guard is named by
+its member's simple name, and two guards of one name on an edge are refused with `SG105`. A definition assembled without
+the DSL is not checked for it. Guard code should be free of mutations and external side effects. A guard starts no call,
+but a synchronous guard may start a check of an entity that no enclosing call or check holds, as [check another machine
+from a guard](eligibility.md#check-another-machine-from-a-guard) shows.
 
 Without an input the optional is empty. A null input is refused before the call starts, as a null entity is, with a
 `NullPointerException` that names the parameter. A value of an incompatible class throws `ClassCastException`;
@@ -142,7 +143,7 @@ one of 400 edges without actions, 803 calls, compiled, and one of 600 edges fail
 to a few hundred calls.
 
 The full action implementation is in
-[OrderActions.java](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/main/java/io/github/graphmaquina/example/order/OrderActions.java).
+[OrderActions.java](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/main/java/io/github/graphmaquina/example/order/OrderActions.java).
 
 ## Recover by failure kind and exception type
 
@@ -167,6 +168,21 @@ public enum PublicationState {
 /** The operations and recovery identifiers of a publication. */
 public enum PublicationChange {
     PUBLISH, SCHEDULE_RETRY, RECORD_REJECTION, MARK_INTEGRATION_FAILED, RETRY, CLOSE
+}
+
+/** What each state answers to a request it has no edge for. */
+public enum PublicationRefusal implements RejectionReason {
+    PUBLISH_FIRST("publish the article first"),
+    RETRY_EXPLICITLY("retry the publication explicitly"),
+    CLOSE_THE_REJECTED("close the rejected publication"),
+    CLOSE_AFTER_REVIEW("close after manual review");
+
+    private final String text;
+
+    PublicationRefusal(String text) { this.text = text; }
+
+    @Override
+    public String text() { return text; }
 }
 
 /** Failure kinds reported by the publication adapter. */
@@ -198,13 +214,13 @@ GraphDefinition<Publication, PublicationState, PublicationChange> graph = StateG
         .terminal(PublicationState.PUBLISHED)
         .terminal(PublicationState.CLOSED)
         .allowsCycle(PublicationState.READY)
-        .statePolicy(PublicationState.READY, "publish the article first")
-        .statePolicy(PublicationState.RETRY_PENDING, "retry the publication explicitly")
-        .statePolicy(PublicationState.REJECTED_BY_PROVIDER, "close the rejected publication")
-        .statePolicy(PublicationState.INTEGRATION_FAILED, "close after manual review")
+        .statePolicy(PublicationState.READY, PublicationRefusal.PUBLISH_FIRST)
+        .statePolicy(PublicationState.RETRY_PENDING, PublicationRefusal.RETRY_EXPLICITLY)
+        .statePolicy(PublicationState.REJECTED_BY_PROVIDER, PublicationRefusal.CLOSE_THE_REJECTED)
+        .statePolicy(PublicationState.INTEGRATION_FAILED, PublicationRefusal.CLOSE_AFTER_REVIEW)
         .transition(PublicationChange.PUBLISH, PublicationState.READY, PublicationState.PUBLISHED)
             .action(
-                "publish",
+                new ActionName("publish"),
                 (TransitionContext<Publication, PublicationState, PublicationChange> ctx) ->
                     adapter.publish(ctx.entity()))
             // one rule per failure kind; its exception type selects it too
@@ -220,33 +236,18 @@ GraphDefinition<Publication, PublicationState, PublicationChange> graph = StateG
             .failsOn(InvalidResponseException.class)
             .onFailure(PublicationChange.MARK_INTEGRATION_FAILED)
             .endTransition()
-        .transition(
-                PublicationChange.SCHEDULE_RETRY,
-                PublicationState.READY,
-                PublicationState.RETRY_PENDING)
-            .endTransition()
-        .transition(
-                PublicationChange.RECORD_REJECTION,
-                PublicationState.READY,
-                PublicationState.REJECTED_BY_PROVIDER)
-            .endTransition()
-        .transition(
-                PublicationChange.MARK_INTEGRATION_FAILED,
-                PublicationState.READY,
-                PublicationState.INTEGRATION_FAILED)
-            .endTransition()
-        .transition(PublicationChange.RETRY, PublicationState.RETRY_PENDING, PublicationState.READY)
-            .endTransition()
-        .transition(
-                PublicationChange.CLOSE,
-                PublicationState.REJECTED_BY_PROVIDER,
-                PublicationState.CLOSED)
-            .endTransition()
-        .transition(
-                PublicationChange.CLOSE,
-                PublicationState.INTEGRATION_FAILED,
-                PublicationState.CLOSED)
-            .endTransition()
+        .transition(PublicationChange.SCHEDULE_RETRY,
+                PublicationState.READY, PublicationState.RETRY_PENDING).endTransition()
+        .transition(PublicationChange.RECORD_REJECTION,
+                PublicationState.READY, PublicationState.REJECTED_BY_PROVIDER).endTransition()
+        .transition(PublicationChange.MARK_INTEGRATION_FAILED,
+                PublicationState.READY, PublicationState.INTEGRATION_FAILED).endTransition()
+        .transition(PublicationChange.RETRY,
+                PublicationState.RETRY_PENDING, PublicationState.READY).endTransition()
+        .transition(PublicationChange.CLOSE,
+                PublicationState.REJECTED_BY_PROVIDER, PublicationState.CLOSED).endTransition()
+        .transition(PublicationChange.CLOSE,
+                PublicationState.INTEGRATION_FAILED, PublicationState.CLOSED).endTransition()
         .build();
 ```
 
@@ -498,4 +499,4 @@ external systems. To assert kinds and rules in a test, see
 
 ---
 
-Next: [Guard evidence: time, shared reads, typed input and failures](guard-evidence.md). Back to the [documentation index](README.md).
+Next: [Guard evidence: time, shared reads, typed input, refusals and failures](guard-evidence.md). Back to the [documentation index](README.md).

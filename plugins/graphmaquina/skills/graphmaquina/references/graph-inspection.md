@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Inspect graphs and export diagrams
 
@@ -25,7 +25,7 @@ System.out.println(graph);
 System.out.println(tickets.transitionsFrom(TicketState.REVIEW));
 System.out.println(graph.outgoingFrom(TicketState.REVIEW));
 System.out.println(graph.findTransition(TicketState.REVIEW, TicketTransition.APPROVE));
-System.out.println(graph.policy(TicketState.OPEN).reasonFor(TicketTransition.APPROVE));
+System.out.println(graph.policy(TicketState.OPEN).reasonFor(TicketTransition.APPROVE).text());
 ```
 
 `toString()` prints the machine's key and its counts, such as `Ticket/TicketState[4 states, 6 transitions]`.
@@ -80,9 +80,9 @@ classDiagram
     }
     class StatePolicy {
         +state() S
-        +otherwise() String
+        +otherwise() RejectionReason
         +rejectionReasons() Map
-        +reasonFor(id) String
+        +reasonFor(id) RejectionReason
     }
     class WatchSpec {
         +state() S
@@ -108,14 +108,14 @@ action and guards, its `onFailure`, `failsOn`, `recoveryRules()`, `timeout` and 
 true when the action or any guard is asynchronous. `automatic()` says the graph declares the edge
 [automatic](automatic-transitions.md), and `onFailureContinues()` that its `onFailure` route continues the chain of
 automatic attempts; so does a `RecoveryRule` whose `continueChain()` is true. `policy(state)` is never null: a
-`StatePolicy` holds the state's `otherwise` reason and its `rejectionReasons()` per identifier, and `reasonFor(id)`
+`StatePolicy` holds the state's `otherwise()` and its `rejectionReasons()` per identifier, and `reasonFor(id)`
 picks the one a request gets. `watch(state)` returns the state's `WatchSpec`, with the peer machine's key and its
 ordered `WatchRule`s, each a named condition and the identifier it executes, and `submachine(state)` the
 `SubmachineSpec` that binds a child, with its `child()` definition, `childKey()` and `exits()`.
 
 An `ActionRef` and a `GuardRef` are either `Sync` or `Async` records, with their `name()` and `isAsync()`; a `HookRef`
 is a named hook that takes the entity and its `CommitContext`, which `run(entity, context)` calls, and
-`HookRef.of(name, consumer)` adapts a hook that takes the entity alone.
+`HookRef.of(name, consumer)`, given a `HookName`, adapts a hook that takes the entity alone.
 
 ## A definition without collaborators
 
@@ -247,23 +247,25 @@ dot -Tsvg tickets.dot -o tickets.svg
 dot -Tpng tickets.dot -o tickets.png
 ```
 
-The Java exporter needs no external library or native executable. Image rendering is a separate step. To have the
-build write these files for every machine instead, see [Export from the command line](#export-from-the-command-line).
-The text is set in Helvetica, a font Graphviz knows by name: it sizes each box with Helvetica's widths even in a build
-without a font library, such as a browser-based renderer, and writes the font of SVG text as `Helvetica,sans-Serif`, so
-a viewer without Helvetica shows its own sans-serif font, Arial on Windows.
-`GraphView.of(definition)` is a public record of what the exporter draws, as text: `name()`, `initial()`,
-`terminals()`, `states()`, `transitions()`, `policies()`, `watches()` and `submachines()`, so a renderer of your own
-can read the same data, and its public constructors build a view by hand. States come in node order, edges in definition order, rules and exits in declaration order,
-with one policy per state, and each `SubmachineView` carries the child's whole `GraphView`. A `TransitionView` holds the
-edge's endpoints, identifier, kind, action, guards, whether it is asynchronous, its `onFailure`, its rendered watch rule
-and its recovery rules, whether it is `automatic`, its `automaticPosition` in the order of its state when that
-state declares one, and whether its `onFailure` route continues (`failureContinues`); a `RecoveryView` the failure
-kind and the `failsOn` types as binary names, the recovery identifier and whether the rule `continues`; a `PolicyView` the state, its `otherwise` reason and its rejections rendered as `ID: reason`; and a
-`WatchView` the state, the simple name of the peer's entity class and the rendered rules. The DOT text starts with
-`digraph "<name>"` and the `graph`, `node` and `edge` statements that hold the layout, `rankdir=LR` among it, the
-title, the fonts and the colors every element shares. Inside a cluster, node ids carry the prefix `s<j>_`, one per nesting level, where
-`j` counts the view's bound states in node order. An edge that a watch rule executes gets
+The Java exporter needs no external library or native executable. Image rendering is a separate step. To have the build
+write these files for every machine instead, see [Export from the command line](#export-from-the-command-line). The text
+is set in Helvetica, a font Graphviz knows by name: it sizes each box with Helvetica's widths even in a build without a
+font library, such as a browser-based renderer, and writes the font of SVG text as `Helvetica,sans-Serif`, so a viewer
+without Helvetica shows its own sans-serif font, Arial on Windows. `GraphView.of(definition)` is a public record of what
+the exporter draws: `name()`, `initial()`, `terminals()`, `states()`, `transitions()`, `policies()`, `watches()` and
+`submachines()`, so a renderer of your own can read the same data, and its public constructors build a view by hand. The
+machine is a `MachineName`, a state a `StateName` and an identifier a `TransitionName`, each with its text in `value()`.
+States come in node order, edges in definition order, rules and exits in declaration order, with one policy per state,
+and each `SubmachineView` carries the child's whole `GraphView`. A `TransitionView` holds the edge's endpoints,
+identifier, kind, action, an `ActionName`, guards, `GuardName`s, whether it is asynchronous, its `onFailure`, its
+rendered watch rules (`watchText`) and its recovery rules, whether it is `automatic`, its `automaticPosition` in the
+order of its state when that state declares one, and whether its `onFailure` route continues (`failureContinues`); a
+`RecoveryView` the failure kind and the `failsOn` types as classes, the recovery identifier and whether the rule
+`continues`; a `PolicyView` the state and the words of its `otherwise` and of its `rejectionReasons` per identifier; and
+a `WatchView` the state, the peer's entity class, which the note shows by its simple name, and the rendered rules. The DOT
+text starts with `digraph "<name>"` and the `graph`, `node` and `edge` statements that hold the layout, `rankdir=LR`
+among it, the title, the fonts and the colors every element shares. Inside a cluster, node ids carry the prefix `s<j>_`,
+one per nesting level, where `j` counts the view's bound states in node order. An edge that a watch rule executes gets
 `[watches <peer entity>: <condition names>]` in its label, and the note reads `watches <peer entity>`. A
 `SubmachineView` holds the bound state, the child's `GraphView` and its `exits`, each child terminal mapped to the
 parent identifier it selects, in the given order.
@@ -277,27 +279,28 @@ running set, or through [`TicketsRuntime.structure()`](#a-definition-without-col
 is nine colors, one per role. Pass your own to `render(view, theme)`:
 
 ```java
+import io.github.graphmaquina.export.Color;
 import io.github.graphmaquina.export.GraphView;
 import io.github.graphmaquina.export.GraphvizExporter;
 import io.github.graphmaquina.export.GraphvizTheme;
 
 GraphvizTheme dark = GraphvizTheme.defaults()
-        .withCanvas("#1b1f3a")
-        .withInk("#f3f4fb")
-        .withMuted("#b8bedb")
-        .withStateFill("#222747")
-        .withAutomatic("#8bb6ff")
-        .withClusterFill("#242a4b")
-        .withClusterBorder("#3a416a")
-        .withWatch("#ffcf8a")
-        .withWatchFill("#2b2a45");
+        .withCanvas(new Color("#1b1f3a"))
+        .withInk(new Color("#f3f4fb"))
+        .withMuted(new Color("#b8bedb"))
+        .withStateFill(new Color("#222747"))
+        .withAutomatic(new Color("#8bb6ff"))
+        .withClusterFill(new Color("#242a4b"))
+        .withClusterBorder(new Color("#3a416a"))
+        .withWatch(new Color("#ffcf8a"))
+        .withWatchFill(new Color("#2b2a45"));
 String diagram = GraphvizExporter.render(GraphView.of(tickets.definition()), dark);
 ```
 
-This is a fragment, like the one above. Each `with` method returns a copy with that one role changed, so change only
-the roles you need. A color is `#RRGGBB` or `#RRGGBBAA` in hexadecimal, in either case; an alpha of `00` makes the
-role transparent, such as `withCanvas("#ffffff00")` for a diagram with no background. Any other value throws
-`IllegalArgumentException` naming the role, and `null` throws `NullPointerException`.
+This is a fragment, like the one above. Each `with` method returns the theme with that one role changed, so change only
+the roles you need. A `Color` is `#RRGGBB` or `#RRGGBBAA` in hexadecimal, in either case; an alpha of `00` makes the
+role transparent, such as `withCanvas(new Color("#ffffff00"))` for a diagram with no background. Any other text throws
+`IllegalArgumentException` where the `Color` is created, and `null` throws `NullPointerException`.
 
 | Role | Default | What it colors |
 |------|---------|----------------|
@@ -386,12 +389,12 @@ resources checks visual output only; keep those tests separate from contract and
 [testing guide](testing.md#goldens-and-structural-snapshots) describes both APIs and their Gradle and
 Maven update configuration.
 
-[The illustrated ticket workflow](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/ticket-workflow.svg) summarizes the quickstart's edges. The
+[The illustrated ticket workflow](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/ticket-workflow.svg) summarizes the quickstart's edges. The
 exporter produces its own labels from the definition. The repository keeps exact expected exports in
-[the example's golden diagrams](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/resources/golden).
+[the example's golden diagrams](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/resources/golden).
 
 The illustrations in this guide are maintained separately from the Graphviz exporter. Their accessible SVG
-sources, with a table of what each one shows, are in [docs/images](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/README.md).
+sources, with a table of what each one shows, are in [docs/images](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/README.md).
 
 ---
 

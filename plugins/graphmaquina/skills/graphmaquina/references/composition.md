@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Compose machines
 
@@ -6,7 +6,7 @@
 deposit at AUTHORIZING; a captured deposit exits through DEPOSIT_PAID to BALANCE, which starts the balance; a captured
 balance exits through BALANCE_PAID to CONFIRMED; DECLINED and VOIDED exit to CANCELLED. CANCEL leaves either state from
 its border and runs no exit. The payment machine knows no parent, and the subscription machine binds it
-too.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/submachine-binding.svg)
+too.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/submachine-binding.svg)
 
 A state can hold a whole machine of its own: its sub-machine, or child. The repository's billing example, in the
 package `io.github.graphmaquina.example.billing`, binds one payment machine three times. A booking pays a deposit in
@@ -46,7 +46,8 @@ machines. Three rules make the contract:
 The child is an ordinary machine. `Payments` declares `AUTHORIZING` and three terminal states, `CAPTURED`, `DECLINED`
 and `VOIDED`, and nothing in it names a booking or a subscription. The parent declares the pair with `@GraphPeers`, as
 for a watch, and binds the child with the pair's generated `Submachine`. This is the whole `Bookings` interface, which
-imports the `BookingStatus` constants statically:
+imports the `BookingStatus` constants statically. `BookingRefusal` is the enum of the machine's reasons, here what each
+state that is not terminal answers to a request it has no edge for:
 
 ```java
 /**
@@ -57,16 +58,16 @@ imports the `BookingStatus` constants statically:
  * <p>Exits are declared on the interface, not on operations: an exit runs only when its payment
  * ends, so no operation may declare one.</p>
  */
-@GenerateGraphApi
+@GenerateGraphApi(reasons = BookingRefusal.class)
 @GraphPeers(Payments.class)
 @BookingsGraph.Definition(
     initial = REQUESTED,
     terminals = {CONFIRMED, CANCELLED},
     state = BookingRefs.Status.class,
     id = BookingRefs.Id.class)
-@BookingsGraph.StatePolicy(state = REQUESTED, otherwise = "a booking is booked first")
-@BookingsGraph.StatePolicy(state = DEPOSIT, otherwise = "the deposit payment decides")
-@BookingsGraph.StatePolicy(state = BALANCE, otherwise = "the balance payment decides")
+@BookingsGraph.StatePolicy(state = REQUESTED, otherwise = BookingRefusal.BOOK_FIRST)
+@BookingsGraph.StatePolicy(state = DEPOSIT, otherwise = BookingRefusal.DEPOSIT_DECIDES)
+@BookingsGraph.StatePolicy(state = BALANCE, otherwise = BookingRefusal.BALANCE_DECIDES)
 // the exit of a captured deposit; when holdRoom fails, NO_ROOM moves to CANCELLED
 @BookingsGraph.Transition(
     id = BookingTransition.DEPOSIT_PAID,
@@ -203,7 +204,8 @@ very definition its parents bind; the check matters when you assemble machines y
 A booking holds its two payments, and `lookups.register(booking)` lets `bookingOf` find it from either one:
 
 ```java
-Booking booking = new Booking("b1", new Payment("b1-deposit"), new Payment("b1-balance"));
+Booking booking = new Booking(new BookingId("b1"),
+        new Payment(new PaymentId("b1-deposit")), new Payment(new PaymentId("b1-balance")));
 lookups.register(booking);
 Payment deposit = booking.deposit().orElseThrow();
 
@@ -343,7 +345,8 @@ definition does not change by being bound.
 A child can also govern a second state of the parent's own entity. With annotations, such a `Submachine` names none of
 `child`, `parent` or `parentLookup`. In the DSL, `submachine(state, child)` takes no lookup, since the child entity is
 the parent itself. In `SameEntitySubmachineTest`, one of the billing tests, a stay keeps its own status and its payment
-status in two fields, and a payment graph over `Stay` governs the second one:
+status in two fields, and a payment graph over `Stay` governs the second one. The payment graph gives its reason from
+`PaymentRefusal`, the enum of the `Payments` machine, and the stay gives its own from the enum `StayRefusal`:
 
 ```java
 /** Built once: the payment machine must be built from the very definition the stay binds. */
@@ -353,7 +356,7 @@ static final GraphDefinition<Stay, PaymentStatus, PaymentTransition> PAYMENT_GRA
         .terminal(PaymentStatus.CAPTURED)
         .terminal(PaymentStatus.DECLINED)
         .terminal(PaymentStatus.VOIDED)
-        .statePolicy(PaymentStatus.AUTHORIZING, "an authorization is captured, declined or voided")
+        .statePolicy(PaymentStatus.AUTHORIZING, PaymentRefusal.AUTHORIZING)
         .transition(PaymentTransition.CAPTURE, PaymentStatus.AUTHORIZING, PaymentStatus.CAPTURED)
             .endTransition()
         .transition(PaymentTransition.DECLINE, PaymentStatus.AUTHORIZING, PaymentStatus.DECLINED)
@@ -366,8 +369,8 @@ static final GraphDefinition<Stay, StayStatus, StayTransition> STAY_GRAPH = Stat
         .initial(StayStatus.REQUESTED)
         .terminal(StayStatus.CONFIRMED)
         .terminal(StayStatus.CANCELLED)
-        .statePolicy(StayStatus.REQUESTED, "a stay is booked first")
-        .statePolicy(StayStatus.PAYING, "the payment decides")
+        .statePolicy(StayStatus.REQUESTED, StayRefusal.BOOK_FIRST)
+        .statePolicy(StayStatus.PAYING, StayRefusal.PAYMENT_DECIDES)
         .transition(StayTransition.BOOK, StayStatus.REQUESTED, StayStatus.PAYING)
             .endTransition()
         .transition(StayTransition.CONFIRM, StayStatus.PAYING, StayStatus.CONFIRMED)
@@ -424,7 +427,7 @@ test `AsyncExitTest` holds the exit open with a `ControlledAsyncAction`.
 machine, such as `DEPOSIT: Payment/PaymentStatus` with the state in bold, which holds the child's own diagram.
 [Inspect graphs and export diagrams](graph-inspection.md) says how each edge is drawn, and the core
 tests pin a booking with one payment machine bound in two states in
-[submachine-shared-child.dot](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-core/src/test/resources/golden/submachine-shared-child.dot).
+[submachine-shared-child.dot](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-core/src/test/resources/golden/submachine-shared-child.dot).
 
 A call that ends a child its parent held commits the parent's exit, or moved the parent itself, so the commit's check
 of the original states covers the parent. A call that moves a child to a state that is not terminal leaves the parent
@@ -444,7 +447,7 @@ with `StateMachines.Builder.build()` refuses any sub-machine binding, since its 
 
 Assert bindings, starts and both refusals with the typed views of the testing guide's
 [sub-machines](testing-advanced.md#sub-machines) section. The
-[billing tests](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/billing) run the flows of this
+[billing tests](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/billing) run the flows of this
 section: the starts and exits of a booking, the detached deposit of a cancelled booking, which a check of `capture`
 also finds, the `NO_ROOM` route, a renewal that restarts its payment, the stay and the asynchronous exit.
 

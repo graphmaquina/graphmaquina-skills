@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Check an operation before you call it
 
@@ -27,11 +27,11 @@ neither a copy of the graph's conditions nor a call made only to see whether it 
 
 A check asks about one operation for one entity, with the input that operation takes, and answers with an
 `Eligibility<E, S, T>`: `Eligible` when nothing refuses the request from the state the entity is in, or `Ineligible`
-with the reason, the `RejectionKind` and, for a guard, the guard's name. It runs the admission of `execute`, in the
-same order: the binding check of a sub-machine, the edge keyed by the current state and the identifier, the refusal
-of an exit reserved to a sub-machine, then the guards in declaration order up to the first that rejects. Where
-`execute` would return a `Rejected` outcome, the check answers `Ineligible` with the same kind, reason and guard;
-where `execute` would go past the guards to the action, the check answers `Eligible`.
+with the reason, the `RejectionKind` and, for a guard, its name and the data it refused with. It runs the admission of
+`execute`, in the same order: the binding check of a sub-machine, the edge keyed by the current state and the
+identifier, the refusal of an exit reserved to a sub-machine, then the guards in declaration order up to the first that
+rejects. Where `execute` would return a `Rejected` outcome, the check answers `Ineligible` with the same kind, reason,
+detail and guard; where `execute` would go past the guards to the action, the check answers `Eligible`.
 
 An answer promises no more than that:
 
@@ -56,7 +56,7 @@ an external edge, which another system takes, is answered `NO_TRANSITION` by eve
 A check is an abstract method of the facade that carries the generated `Check`. Its `id` names the identifier of one
 of the facade's operations, and the method repeats that operation's parameters, with `Eligibility<E, S, T>` as its
 result. The shop's
-[Orders](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/main/java/io/github/graphmaquina/example/order/Orders.java)
+[Orders](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/main/java/io/github/graphmaquina/example/order/Orders.java)
 declares a check of `retry(Order order)`, which takes no input:
 
 ```java
@@ -64,11 +64,11 @@ declares a check of `retry(Order order)`, which takes no input:
 Eligibility<Order, OrderStatus, OrderTransition> canRetry(Order order);
 ```
 
-and one of `cancel(Order order, String cancellationId)`, whose input is the cancellation identifier:
+and one of `cancel(Order order, BatchId cancellationId)`, whose input is the cancellation identifier:
 
 ```java
 @OrdersGraph.Check(id = OrderTransition.CANCEL)
-Eligibility<Order, OrderStatus, OrderTransition> canCancel(Order order, String cancellationId);
+Eligibility<Order, OrderStatus, OrderTransition> canCancel(Order order, BatchId cancellationId);
 ```
 
 The `id` may also name a gate the facade declares on itself, which no operation executes: its check takes the entity
@@ -87,13 +87,14 @@ for `id` and refuses any other identifier with `IllegalArgumentException`. A met
 [check a choice](choices.md#check-a-choice) shows.
 
 The shop's
-[EligibilityTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/EligibilityTest.java)
+[EligibilityTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/EligibilityTest.java)
 asks these checks. `RETRY` leaves `PAYMENT_DECLINED` under the guard `retryBudgetLeft`, which passes while the order
-has made fewer than three charge attempts. After one declined charge, the order may retry:
+has made fewer than three charge attempts. The test's `gateway` declines a charge with the `DeclineCode` it is given,
+and `ORDER_ID` is the `OrderId` of the tests' order. After one declined charge, the order may retry:
 
 ```java
-Order order = new Order("o1");
-gateway.decline("51");
+Order order = new Order(ORDER_ID);
+gateway.decline(DeclineCode.INSUFFICIENT_FUNDS);
 orders.pay(order);
 
 assertThat(orders.canRetry(order)).isEligible()
@@ -102,11 +103,15 @@ assertThat(orders.canRetry(order)).isEligible()
 ```
 
 `from` is the state the check read, and `transition` the identifier it asked about. Once three charges were declined,
-the guard refuses, and the answer names it and gives its reason:
+the guard refuses, and the answer names it and gives its reason, a constant of
+[OrderRefusal](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/main/java/io/github/graphmaquina/example/order/OrderRefusal.java), the enum
+of the order machine's reasons, as
+[EligibilityTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/EligibilityTest.java) checks:
 
 ```java
-Order order = new Order("o1");
-gateway.decline("51").decline("51").decline("05");
+Order order = new Order(ORDER_ID);
+gateway.decline(DeclineCode.INSUFFICIENT_FUNDS).decline(DeclineCode.INSUFFICIENT_FUNDS)
+        .decline(DeclineCode.DO_NOT_HONOR);
 orders.pay(order);
 orders.retry(order);
 orders.pay(order);
@@ -114,24 +119,24 @@ orders.retry(order);
 orders.pay(order);
 
 assertThat(orders.canRetry(order)).isRejectedByGuardNamed(OrderActionsRefs.RetryBudgetLeft.NAME)
-        .hasReason("exhausted the 3 charge attempts");
+        .hasReason(OrderRefusal.CHARGE_ATTEMPTS_EXHAUSTED);
 ```
 
 `canCancel` takes the input that `cancel` takes, and the guards of a check read it through `ctx.input(...)`, as those
-of the call do; `CANCEL` has no guard, so here the input only completes the signature. `CANCEL` leaves `NEW` and
-`PAYMENT_DECLINED`, so from `PAID` the check finds no edge and answers with the reason of `PAID`'s policy. The test's
-`orderIn` puts a new order in the state it names with `setStatus`; it stands for an order loaded from storage in that
-state:
+of the call do; `CANCEL` has no guard, so here the input, the test's `BATCH`, only completes the signature. `CANCEL`
+leaves `NEW` and `PAYMENT_DECLINED`, so from `PAID` the check finds no edge and answers with the reason of `PAID`'s
+policy. The test's `orderIn` puts a new order in the state it names with `setStatus`; it stands for an order loaded from
+storage in that state:
 
 ```java
 Order fresh = orderIn(OrderStatus.NEW);
 Order declined = orderIn(OrderStatus.PAYMENT_DECLINED);
 Order paid = orderIn(OrderStatus.PAID);
 
-assertThat(orders.canCancel(fresh, "c-1")).isEligible().from(OrderStatus.NEW);
-assertThat(orders.canCancel(declined, "c-1")).isEligible().from(OrderStatus.PAYMENT_DECLINED);
-assertThat(orders.canCancel(paid, "c-1")).hasNoTransition()
-        .hasReason("money was charged: requires a refund");
+assertThat(orders.canCancel(fresh, BATCH)).isEligible().from(OrderStatus.NEW);
+assertThat(orders.canCancel(declined, BATCH)).isEligible().from(OrderStatus.PAYMENT_DECLINED);
+assertThat(orders.canCancel(paid, BATCH)).hasNoTransition()
+        .hasReason(OrderRefusal.REFUND_REQUIRED);
 ```
 
 ## Check through the DSL
@@ -143,18 +148,18 @@ A `StateMachine`, the machine the DSL builds and the one a generated facade wrap
 Eligibility<Order, OrderStatus, OrderTransition> retry =
         machine.eligibility(order, OrderTransition.RETRY);
 Eligibility<Order, OrderStatus, OrderTransition> cancel =
-        machine.eligibility(order, OrderTransition.CANCEL, "c-1");
+        machine.eligibility(order, OrderTransition.CANCEL, new BatchId("c-1"));
 ```
 
 The first asks whether `execute(order, OrderTransition.RETRY)` would be admitted, and its guards read an empty
-`input()`. The second asks about `execute(order, OrderTransition.CANCEL, "c-1")`, and its guards read `"c-1"`. A
-`StateMachine` knows nothing of the operations a facade declares, so it answers for any identifier of its catalogue,
-as `execute` does: an identifier that only a failure route, a cascade or a watch takes is answered by the edge it
-keys from the current state, and the exit of a sub-machine, which no facade can check, is answered as
+`input()`. The second asks about `execute(order, OrderTransition.CANCEL, new BatchId("c-1"))`, and its guards read that
+`BatchId`. A `StateMachine` knows nothing of the operations a facade declares, so it answers for any identifier of its
+catalogue, as `execute` does: an identifier that only a failure route, a cascade or a watch takes is answered by the
+edge it keys from the current state, and the exit of a sub-machine, which no facade can check, is answered as
 [sub-machines](#sub-machines) shows. A null argument throws `NullPointerException`, and an identifier of another
-catalogue, which only raw types let through, `IllegalArgumentException`, before the check starts. On a
-`StateMachine` of your own, the interface's two `eligibility` methods are defaults that throw
-`UnsupportedOperationException`; the machines the runtime builds implement them.
+catalogue, which only raw types let through, `IllegalArgumentException`, before the check starts. On a `StateMachine` of
+your own, the interface's two `eligibility` methods are defaults that throw `UnsupportedOperationException`; the
+machines the runtime builds implement them.
 
 ## Read the answer
 
@@ -162,16 +167,22 @@ What a check answers, its refusals in the order it meets them, and where each re
 
 | Answer | `kind()` | `reason()` | `guard()` | When |
 | --- | --- | --- | --- | --- |
-| `Ineligible` | `DETACHED` | The library's text `no parent holds it in <NODE>`, with ` or <NODE>` for each other bound state whose binding found a parent | Empty | A sub-machine binding of the entity's machine finds its parent, and no parent holds it. Checked before the edge is looked up |
-| `Ineligible` | `NO_TRANSITION` | The reason the state's policy gives the identifier: the one it declares for that identifier, or else its default; for a terminal state that declares no policy, the library's text `terminal state <NAME> accepts no transitions` | Empty | No edge leaves the state with the identifier, or only an external edge, which another system takes |
-| `Ineligible` | `RESERVED_EXIT` | The library's text `<ID> leaves <STATE> only when its sub-machine ends` | Empty | The identifier is an exit of the sub-machine bound to the state. Checked once the edge is found, before its guards |
-| `Ineligible` | `GUARD` | The reason the guard rejected with | The guard's name | A guard of the edge rejected. The guards after it did not run |
+| `Ineligible` | `DETACHED` | The library's own, `no parent holds it in <NODE>`, with ` or <NODE>` for each other bound state whose binding found a parent | Empty | A sub-machine binding of the entity's machine finds its parent, and no parent holds it. Checked before the edge is looked up |
+| `Ineligible` | `NO_TRANSITION` | The constant the state's policy gives the identifier: the one it declares for that identifier, or else its default; for a terminal state that declares no policy, the library's own, `terminal state <NAME> accepts no transitions` | Empty | No edge leaves the state with the identifier, or only an external edge, which another system takes |
+| `Ineligible` | `RESERVED_EXIT` | The library's own, `<ID> leaves <STATE> only when its sub-machine ends` | Empty | The identifier is an exit of the sub-machine bound to the state. Checked once the edge is found, before its guards |
+| `Ineligible` | `GUARD` | The constant the guard rejected with, alone or in a detail | The guard's name | A guard of the edge rejected. The guards after it did not run |
 | `Eligible` | None | None: `explanation()` is empty | None | The edge exists and every guard of it passed |
 
-These are the kinds and the reasons of an `Outcome.Rejected`, so one mapping translates an answer and a refused call
-alike. Both variants report `entity()`, `from()`, the state the check read, and `transition()`, the identifier it
-asked about; `isEligible()` tells them apart, `explanation()` gives the reason of an `Ineligible` answer and is empty
-for an `Eligible` one, and `asEligible()` and `asIneligible()` return the answer as that variant, or empty.
+`reason(OrderRefusal.class)` answers the reason as a constant of the machine's enum. It is empty for a constant of
+another enum and for the library's own reasons, which are no constants, and whose text `explanation()` gives. `detail()`
+holds what a guard gave with its reason, if anything, and `detail(Class)` reads it by type, as
+[refuse with data](guard-evidence.md#refuse-with-data) shows.
+
+These are the kinds, the reasons and the details of an `Outcome.Rejected`, so one mapping translates an answer and a
+refused call alike. Both variants report `entity()`, `from()`, the state the check read, and `transition()`, the
+identifier it asked about; `isEligible()` tells them apart, `explanation()` gives an `Ineligible` answer in words, the
+detail's or else the reason's, and is empty for an `Eligible` one, and `asEligible()` and `asIneligible()` return the
+answer as that variant, or empty.
 
 A backend that prepares the screen of an order can turn the answer into the state of a button. This one shows the
 reasons the graph declares, a policy's or a guard's, and a text of its own in place of the library's fixed reasons of
@@ -191,7 +202,7 @@ record ButtonState(boolean enabled, String hint) {
 
     static String hintFor(Eligibility.Ineligible<Order, OrderStatus, OrderTransition> refused) {
         return switch (refused.kind()) {
-            case NO_TRANSITION, GUARD -> refused.reason();
+            case NO_TRANSITION, GUARD -> refused.explanation().orElseThrow();
             case DETACHED, RESERVED_EXIT -> "not available for this order now";
         };
     }
@@ -249,7 +260,7 @@ the others.
 
 ## What a check runs and never does
 
-![The decisions of an operation, with a band for an eligibility check: it runs the binding check, the edge lookup, the reserved exit and the guards, in that order, answers Ineligible with the kind of the first refusal, and answers Eligible once every guard passed, before the action. The action and what follows it run in a call only.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/operation-decisions.svg)
+![The decisions of an operation, with a band for an eligibility check: it runs the binding check, the edge lookup, the reserved exit and the guards, in that order, answers Ineligible with the kind of the first refusal, and answers Eligible once every guard passed, before the action. The action and what follows it run in a call only.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/operation-decisions.svg)
 
 Whatever it answers or throws, a check:
 
@@ -269,7 +280,7 @@ prevents nor undoes what these functions do, so keep them free of side effects. 
 remote service asks it for every check. A context that a guard keeps is stale once the check ends.
 
 In the shop's
-[EligibilityTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/EligibilityTest.java),
+[EligibilityTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/EligibilityTest.java),
 checking `PAY`, whose action charges the gateway and counts the attempt, and `RETRY`, with the same `orderIn`,
 charges nothing, counts nothing and moves nothing; the last call shows that the gateway does record a charge when one
 is made:
@@ -313,7 +324,7 @@ the same through the facade.
 ## Sub-machines
 
 A check refuses the child of a sub-machine where `execute` would, through a facade too. The billing's
-[Payments](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/main/java/io/github/graphmaquina/example/billing/Payments.java)
+[Payments](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/main/java/io/github/graphmaquina/example/billing/Payments.java)
 declares a check of `capture`:
 
 ```java
@@ -321,12 +332,12 @@ declares a check of `capture`:
 Eligibility<Payment, PaymentStatus, PaymentTransition> canCapture(Payment payment);
 ```
 
-[BookingFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/billing/BookingFlowTest.java)
+[BookingFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/billing/BookingFlowTest.java)
 checks a deposit while its booking holds it in `DEPOSIT`, and again once the booking is cancelled, when no parent
 holds it: the check says so before it looks for an edge, as the call does.
 
 ```java
-Booking booking = booking("b4");
+Booking booking = booking(new BookingId("b4"));
 Payment deposit = booking.deposit().orElseThrow();
 bookings.book(booking);
 
@@ -335,7 +346,7 @@ assertThat(payments.canCapture(deposit)).isEligible().from(PaymentStatus.AUTHORI
 bookings.cancel(booking);
 
 assertThat(payments.canCapture(deposit)).isDetached()
-        .hasReason("no parent holds it in DEPOSIT or BALANCE");
+        .hasExplanation("no parent holds it in DEPOSIT or BALANCE");
 ```
 
 `RESERVED_EXIT` is reached through `StateMachine.eligibility` only. On the parent's machine, from a state that binds a
@@ -382,9 +393,28 @@ exception through, the check fails with an `EligibilityCheckException` whose cau
 A guard can make an edge depend on whether another machine, or its own machine for another entity, would admit an
 operation now, that machine's guards included. A payout's guard, for instance, admits the payout only while the
 payee's account could be activated: it asks a port of its own, whose implementation calls the check that the account
-machine's facade declares for that activation, and passes on `Eligible` or rejects with the reason of `Ineligible`.
-The guard then follows the account's graph as it stands, instead of a copy of its conditions that stops matching once
-the account's edge gets a new guard.
+machine's facade declares for that activation, and passes when the answer is `Eligible`. The guard then follows the
+account's graph as it stands, instead of a copy of its conditions that stops matching once the account's edge gets a
+new guard.
+
+When the answer is `Ineligible`, the guard rejects with the account's reason, read as a constant: a guard cannot reject
+with a reason the library words itself. When there is no constant, as when the account is in a terminal state that
+declares no policy, it gives one of the payout's enum:
+
+```java
+@GraphGuard
+public GuardResult payeeCanBeActivated(GuardContext<Payout, PayoutStatus, PayoutTransition> ctx) {
+    return accounts.canActivate(ctx.entity().payee()).asIneligible()
+            .map(refused -> refused.reason(AccountRefusal.class)
+                    .map(GuardResult::reject)
+                    .orElseGet(() -> GuardResult.reject(PayoutRefusal.PAYEE_NOT_READY)))
+            .orElseGet(GuardResult::pass);
+}
+```
+
+The payout is then refused with an `AccountRefusal`: whoever reads its refusals by type reads both enums, since
+`reason(PayoutRefusal.class)` is empty for the account's. The account's detail stays behind: to pass it on with its
+constant, reject with the detail that `refused.detail(Class)` answers, when it answers one.
 
 A check started from a guard is a facade's check method, a choice check, `StateMachine.eligibility` or
 `StateMachine.chooseEligibility`, made by the code of a synchronous guard on the thread that called its `test`. The
@@ -426,8 +456,8 @@ Nor can code in that scope cascade through a kept action context of an enclosing
 The code the engine runs for the check outside that scope runs under the rules of the enclosing scope, except that it
 cannot start a check: the entity's identity function and, when an enclosing scope holds an entity of that machine, its
 identity's `equals`, before the check starts, the log's backend as the check reads its levels and logs its start,
-verdict and failed lines, and the identity text and the failure reason that those lines and the check's
-`EligibilityCheckException` print.
+verdict and failed lines, and the identity text, the text of a refusal and the failure reason that those lines and the
+check's `EligibilityCheckException` print.
 
 Everything else stays refused:
 
@@ -448,7 +478,8 @@ is no nested check: it runs, or is refused, as any check made on that thread.
 
 `GraphAssertions.assertThat(eligibility)`, in `graphmaquina-test`, reads an answer, as the examples above do:
 `isEligible()` or `isIneligible()`; of a refusal, `hasNoTransition()`, `isRejectedByGuardNamed(name)`,
-`isDetached()`, `isReservedExit()` and `hasReason(reason)`; of both, `from(state)` and `transition(id)`.
+`isDetached()`, `isReservedExit()`, `hasReason(reason)`, which takes the constant, `hasDetail(detail)` and
+`hasExplanation(text)`, which reads the library's own reasons too; of both, `from(state)` and `transition(id)`.
 `assertThat(choiceEligibility)` reads the answer of a choice check, as [test a choice](choices.md#test-a-choice) shows.
 [What each entry point checks](testing.md#what-each-entry-point-checks) lists them with the other views.
 

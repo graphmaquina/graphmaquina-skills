@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Commit, hooks, observers and persistence
 
@@ -12,7 +12,7 @@
 ![Root actions, cascades and sub-machines stage changes in a shared unit of work. Commit checks original states and
 writes final states; hooks, independent watch reactions and the automatic steps of the entities the commit moved
 follow, then the observers learn how the call ended, and the call returns its outcome with its frozen flow, its
-reactions and its automatic steps.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/commit-lifecycle.svg)
+reactions and its automatic steps.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/commit-lifecycle.svg)
 
 Observers are told that the call starts before step 1. A call that completes tells them in step 9; one that throws tells
 them before the exception leaves the call.
@@ -144,8 +144,8 @@ and read back what it wrote. The six-argument constructor takes any `FlowContext
 that needs a flow of its own. Two contexts are equal when their components are: the flow the runtime hands a hook is
 equal only to itself, and two flows of the five-argument constructor are equal when they hold equal values.
 
-The DSL takes the entity-only form through `afterCommit("committed", actions::committed)` and the contextual
-one through `afterCommitWith("committed", (entity, commit) -> ...)`; an edge declares at most one hook. An
+The DSL takes the entity-only form through `afterCommit(new HookName("committed"), actions::committed)` and the contextual
+one through `afterCommitWith(new HookName("committed"), (entity, commit) -> ...)`; an edge declares at most one hook. An
 annotated context must use the machine's exact state and transition types. Other parameter shapes, non-void
 returns and ambiguous symbols with both signatures marked are rejected.
 
@@ -285,7 +285,7 @@ identity reader returns, and keep it for the entity's whole life; never derive i
 An entity does not have to store its state. When it keeps flags or dates instead, its state reader derives the state
 from them and its writer sets what the new state means, and the machine reads and writes the state through the two
 like a stored one. The copy in
-[DerivedStateTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/loan/DerivedStateTest.java)
+[DerivedStateTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/loan/DerivedStateTest.java)
 keeps three flags:
 
 ```java
@@ -340,7 +340,7 @@ persistence context concurrently without the application's own coordination.
 A single `Definition.afterCommit` declaration covers every committed hop of the machine:
 
 ```java
-@GenerateGraphApi
+@GenerateGraphApi(reasons = DocumentRefusal.class)
 @DocumentsGraph.Definition(
     initial = DRAFT,
     terminals = ARCHIVED,
@@ -348,8 +348,8 @@ A single `Definition.afterCommit` declaration covers every committed hop of the 
     id = DocumentRefs.Id.class,
     // names the save hook below, run after every committed hop
     afterCommit = DocumentPersistenceRefs.Save.class)
-@DocumentsGraph.StatePolicy(state = DRAFT, otherwise = "publish before archiving")
-@DocumentsGraph.StatePolicy(state = PUBLISHED, otherwise = "archive next")
+@DocumentsGraph.StatePolicy(state = DRAFT, otherwise = DocumentRefusal.PUBLISH_FIRST)
+@DocumentsGraph.StatePolicy(state = PUBLISHED, otherwise = DocumentRefusal.ARCHIVE_NEXT)
 public interface Documents extends Machine<Document, DocumentStatus, DocumentChange> {
     @DocumentsGraph.Transition(id = DocumentChange.PUBLISH, from = DRAFT, to = PUBLISHED)
     Outcome<Document, DocumentStatus, DocumentChange> publish(Document document);
@@ -372,10 +372,12 @@ public final class DocumentPersistence {
 }
 ```
 
-`Documents`, `Document`, `DocumentStatus`, `DocumentChange` and `DocumentPersistence` are public types and
-belong in separate files, each with the usual annotation and API imports and `import static ...DocumentStatus.*`
-for the state constants; `DocumentChange` is the enum `{ PUBLISH, ARCHIVE }`. `Document` exports `id` and
-`status` the same way described under Properties and accessors.
+`Documents`, `Document`, `DocumentStatus`, `DocumentChange`, `DocumentRefusal` and `DocumentPersistence` are public types
+and belong in separate files, each with the usual annotation and API imports and `import static ...DocumentStatus.*`
+for the state constants; `DocumentChange` is the enum `{ PUBLISH, ARCHIVE }`, and `DocumentRefusal`, written as
+[TicketRefusal.java](quickstart.md#ticketrefusaljava) is, has the reasons `PUBLISH_FIRST("publish before archiving")` and
+`ARCHIVE_NEXT("archive next")`. `Document` exports `id` and `status` the same way described under Properties and
+accessors.
 
 Assemble `Documents` into a `@StateGraphs` set as the quickstart shows, and inject `DocumentPersistence` through
 that set's generated builder, providing your repository's save operation. If an edge declares a replacement hook,

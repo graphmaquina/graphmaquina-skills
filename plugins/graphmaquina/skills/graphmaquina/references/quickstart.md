@@ -1,10 +1,10 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Quickstart: a complete ticket machine
 
 Configure the build first, with Gradle or Maven, as the [installation page](installation.md) shows. Then create
-the following seven files under `src/main/java/com/example/tickets/`. Both build configurations compile them, and
-they require no Lombok, framework or external service. You can write all seven files
+the following eight files under `src/main/java/com/example/tickets/`. Both build configurations compile them, and
+they require no Lombok, framework or external service. You can write all eight files
 before the first build; [the generation walkthrough](generation.md#how-your-flow-annotations-are-generated) explains why
 the references to generated annotations are valid in this workflow.
 
@@ -12,12 +12,13 @@ A ticket is submitted for review, and submission registers it with the review bo
 take the ticket is a declared domain failure, so the ticket lands in `FAILED`. Once in review it can be
 approved by a person, auto-approved by a rule, retouched in place, or rejected back to `OPEN`.
 
-![Ticket workflow: SUBMIT moves OPEN to REVIEW when hasTitle passes, or commits FAILED through the DECLINE route. From REVIEW, APPROVE and AUTO_APPROVE are two separate edges to DONE, RETOUCH is a self-loop and REJECT returns to OPEN.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/ticket-workflow.svg)
+![Ticket workflow: SUBMIT moves OPEN to REVIEW when hasTitle passes, or commits FAILED through the DECLINE route. From REVIEW, APPROVE and AUTO_APPROVE are two separate edges to DONE, RETOUCH is a self-loop and REJECT returns to OPEN.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/ticket-workflow.svg)
 
 ## Contents
 
 - [TicketState.java](#ticketstatejava)
 - [TicketTransition.java](#tickettransitionjava)
+- [TicketRefusal.java](#ticketrefusaljava)
 - [Ticket.java](#ticketjava)
 - [TicketActions.java](#ticketactionsjava)
 - [Tickets.java](#ticketsjava)
@@ -46,8 +47,38 @@ public enum TicketTransition {
 }
 ```
 
-Two enums, never one. `TicketState` names where a ticket can be; `TicketTransition` names the edges it can
-take. You write both: GraphMaquina derives no identifier from an action name, a method name or a destination.
+States and identifiers are two enums, never one. `TicketState` names where a ticket can be; `TicketTransition` names
+the edges it can take. You write both: GraphMaquina derives no identifier from an action name, a method name or a destination.
+
+## TicketRefusal.java
+
+```java
+package com.example.tickets;
+
+import io.github.graphmaquina.api.RejectionReason;
+
+public enum TicketRefusal implements RejectionReason {
+    SUBMIT_FIRST("submit the ticket first"),
+    REVIEW_REQUIRED("approval requires review"),
+    IN_REVIEW("approve, reject or retouch the ticket"),
+    NO_TITLE("a ticket needs a title");
+
+    private final String text;
+
+    TicketRefusal(String text) {
+        this.text = text;
+    }
+
+    @Override
+    public String text() {
+        return text;
+    }
+}
+```
+
+These are the reasons the machine refuses a request for. The caller decides on the constant, and `text()` words it for
+the logs and the messages. The method needs that very name: an enum without it, or with a `getText()` in its place, also
+compiles, and is worded by the names of its constants.
 
 ## Ticket.java
 
@@ -114,7 +145,7 @@ public final class TicketActions {
     @GraphGuard
     public GuardResult hasTitle(GuardContext<Ticket, TicketState, TicketTransition> ctx) {
         return ctx.entity().getTitle().isBlank()
-                ? GuardResult.reject("a ticket needs a title")
+                ? GuardResult.reject(TicketRefusal.NO_TITLE)
                 : GuardResult.pass();
     }
 
@@ -160,7 +191,7 @@ import io.github.graphmaquina.annotation.GenerateGraphApi;
 import io.github.graphmaquina.api.Machine;
 import io.github.graphmaquina.api.Outcome;
 
-@GenerateGraphApi
+@GenerateGraphApi(reasons = TicketRefusal.class)
 @TicketsGraph.Definition(
     initial = TicketState.OPEN,
     terminals = {TicketState.DONE, TicketState.FAILED},
@@ -168,14 +199,12 @@ import io.github.graphmaquina.api.Outcome;
     state = TicketRefs.State.class,
     id = TicketRefs.Id.class,
     afterCommit = TicketActionsRefs.Committed.class)
-@TicketsGraph.StatePolicy(state = TicketState.OPEN, otherwise = "submit the ticket first")
-@TicketsGraph.StatePolicy(
-    state = TicketState.REVIEW,
-    otherwise = "approve, reject or retouch the ticket")
+@TicketsGraph.StatePolicy(state = TicketState.OPEN, otherwise = TicketRefusal.SUBMIT_FIRST)
+@TicketsGraph.StatePolicy(state = TicketState.REVIEW, otherwise = TicketRefusal.IN_REVIEW)
 @TicketsGraph.Reject(
     from = TicketState.OPEN,
     transition = TicketTransition.APPROVE,
-    reason = "approval requires review")
+    reason = TicketRefusal.REVIEW_REQUIRED)
 // DECLINE has no method: it is the failure route that SUBMIT names in onFailure
 @TicketsGraph.Transition(
     id = TicketTransition.DECLINE,
@@ -231,8 +260,8 @@ enough, and `OPEN` may be listed too because it lies on one. `DECLINE` has no me
 names in `onFailure`, and it is resolved from `SUBMIT`'s origin.
 
 `TicketsGraph`, `TicketRefs` and `TicketActionsRefs` do not exist in handwritten source. The generator writes
-them before javac compiles this interface, using `@GenerateGraphApi`, `Machine<Ticket, TicketState, TicketTransition>`
-and the marked members. See [the first-generation walkthrough](generation.md#how-your-flow-annotations-are-generated) for the
+them before javac compiles this interface, using the enum that `@GenerateGraphApi` names,
+`Machine<Ticket, TicketState, TicketTransition>` and the marked members. See [the first-generation walkthrough](generation.md#how-your-flow-annotations-are-generated) for the
 minimal-interface and complete-source workflows. Do not create placeholder versions of these classes.
 
 ## TicketMachines.java
@@ -305,7 +334,8 @@ public final class App {
             Outcome<Ticket, TicketState, TicketTransition> refusal = tickets.approve(fresh);
             require(
                 refusal.code() == OutcomeCode.NO_TRANSITION
-                    && refusal.explanation().equals(Optional.of("approval requires review")),
+                    && refusal.asRejected().flatMap(rejected -> rejected.reason(TicketRefusal.class))
+                        .equals(Optional.of(TicketRefusal.REVIEW_REQUIRED)),
                 "APPROVE leaves no edge from OPEN");
 
             Ticket revised = new Ticket("T-5", "Revise the wording", true);
@@ -377,7 +407,7 @@ sequenceDiagram
     Tickets->>Ticket: getState() is OPEN
     Tickets->>Guard: hasTitle(ctx)
     alt the title is blank, as for T-2
-        Guard-->>Tickets: GuardResult.reject("a ticket needs a title")
+        Guard-->>Tickets: GuardResult.reject(TicketRefusal.NO_TITLE)
         Tickets-->>App: Rejected, code GUARD_REJECTED, the ticket stays OPEN
     else the title is present
         Guard-->>Tickets: GuardResult.pass()
@@ -406,7 +436,7 @@ covers every variant.
 Test through generated facades using real entities and deterministic action dependencies. The quickstart's
 `App` is an executable smoke test that covers an applied edge, a guard rejection, a handled failure, a
 request with no edge, a self-loop, a cycle and two parallel edges, and
-[OrderFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/OrderFlowTest.java)
+[OrderFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/OrderFlowTest.java)
 shows JUnit tests for payment, retries, cascades, watches, journals, and the flow and the trail of a call.
 
 The test below reads its outcome with `graphmaquina-test`, the module that holds the typed assertions. Every
@@ -454,7 +484,7 @@ class TicketsTest {
 `isFailed()` narrows the outcome and fails with the kind it actually got. `hasTarget` is where `SUBMIT` was heading,
 `hasFailureTransition` is the identifier of the edge that recovered, `movedTo` is where that edge landed, and
 `hasEntityState` reads the entity itself. Run `./gradlew test` in your application. The repository's
-[ReadmeQuickstartTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-test/src/test/java/consumer/ReadmeQuickstartTest.java) extracts these literal
+[ReadmeQuickstartTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-test/src/test/java/consumer/ReadmeQuickstartTest.java) extracts these literal
 Gradle blocks and Ticket Java files, generates and compiles the main sources, runs `App` and checks that its output contains
 `All ticket scenarios passed.`, and
 verifies this named JUnit test and its result counts in an external Gradle consumer using locally staged artifacts. This verifies the Gradle

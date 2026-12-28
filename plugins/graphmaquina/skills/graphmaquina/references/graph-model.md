@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Graphs, annotations and bindings
 
@@ -127,31 +127,35 @@ A refusal for lack of an edge is a different kind, and carries no guard:
 
 ```java
 assertThat(orders.ship(order)).isRejected()
-        .hasReason("cannot ship without payment")
+        .hasReason(OrderRefusal.UNPAID)
         .hasNoTransition();
 ```
 
 `RejectionKind` is what tells the two apart. `Rejected` reports the entity, the origin, the identifier that
-was requested, the reason and — for `GUARD` only — the name of the guard. It reports no destination: the
+was requested, the reason and, for `GUARD` only, the name of the guard and the
+[data it refused with](guard-evidence.md#refuse-with-data), if any. It reports no destination: the
 same identifier reaches different states from different origins, so there is no single `to` to name.
 
 ### Policies: every node answers
 
-Rejections are answers a node gives, not edges. Every state carries a `StatePolicy<S, T>` with a non-blank
-`otherwise` reason, and optionally a non-blank reason per identifier:
+Rejections are answers a node gives, not edges. Every state carries a `StatePolicy<S, T>` with an `otherwise`
+reason, and optionally a reason per identifier. The reasons of a machine are the constants of one enum, such as the
+quickstart's [TicketRefusal](quickstart.md#ticketrefusaljava), which implements `RejectionReason` and which
+`@GenerateGraphApi` names. The `text()` of a constant, which must not be blank, says it in words:
 
 ```java
-@TicketsGraph.StatePolicy(state = TicketState.OPEN, otherwise = "submit the ticket first")
+@GenerateGraphApi(reasons = TicketRefusal.class)
+@TicketsGraph.StatePolicy(state = TicketState.OPEN, otherwise = TicketRefusal.SUBMIT_FIRST)
 @TicketsGraph.Reject(
     from = TicketState.OPEN,
     transition = TicketTransition.APPROVE,
-    reason = "approval requires review")
+    reason = TicketRefusal.REVIEW_REQUIRED)
 ```
 
 `Reject` overrides `otherwise` for one identifier from one state. Declaring both an edge and a rejection for
 the same `(from, transition)` is `SG702`; a state with no policy is `SG701`. A terminal that declares none
-gets the stable text `terminal state <NAME> accepts no transitions`, which an explicit `StatePolicy`
-replaces.
+gets a reason of the library's own, no constant of the enum, with the stable text
+`terminal state <NAME> accepts no transitions`; an explicit `StatePolicy` replaces it.
 
 You declare what a state can do, and its policy words the answer for everything else.
 
@@ -257,8 +261,8 @@ public static GuardResult eligible(GuardContext<Entity, Status, Change> ctx) {
     return ctx.input(Verdict.class)
             .map(verdict -> verdict.eligible()
                     ? GuardResult.pass()
-                    : GuardResult.reject("ineligible"))
-            .orElseGet(() -> GuardResult.reject("missing verdict"));
+                    : GuardResult.reject(ScreeningRefusal.INELIGIBLE))
+            .orElseGet(() -> GuardResult.reject(ScreeningRefusal.MISSING_VERDICT));
 }
 ```
 
@@ -275,7 +279,7 @@ Import these from `io.github.graphmaquina.annotation`:
 
 | Annotation | Place it on | Purpose |
 | --- | --- | --- |
-| `@GenerateGraphApi` | Top-level `Machine<E, S, T>` interface | Generate its typed graph vocabulary |
+| `@GenerateGraphApi` | Top-level `Machine<E, S, T>` interface | Generate its typed graph vocabulary; `reasons`, which has no default, names the enum of the machine's [rejection reasons](#policies-every-node-answers) |
 | `@StateGraphs` | Top-level interface extending `Machines` | Generate a set and builder for its machine accessors |
 | `@GraphProperty` | Entity field or getter | Export a property symbol |
 | `@GraphAction` | Action method | Export an action binding |
@@ -297,7 +301,7 @@ symbol from the graph declaration.
 | `Tickets extends Machine<Ticket, TicketState, TicketTransition>` | `TicketsGraph.Definition`, `.StatePolicy`, `.StatePolicies`, `.Transition`, `.Transitions`, `.Recovery`, `.Reject`, `.Rejects`, [`.Check`](eligibility.md#check-through-the-facade), `.Choice`, `.AutomaticOrder`, `.AutomaticOrders` |
 | Property `Ticket.state` | `TicketRefs.State.class` |
 | Marked method `TicketActions.hasTitle` | `TicketActionsRefs.HasTitle.class` |
-| Marked guard `TicketActions.hasTitle` | `TicketActionsRefs.HasTitle.NAME`, the string `"hasTitle"`: the guard's runtime name, the one a rejection, an ineligible check and a test assertion carry. Renaming the guard renames the symbol, so a stale reference fails to compile |
+| Marked guard `TicketActions.hasTitle` | `TicketActionsRefs.HasTitle.NAME`, the `GuardName` of `hasTitle`: the guard's runtime name, the one a rejection, an ineligible check and a test assertion carry. Renaming the guard renames the symbol, so a stale reference fails to compile. The symbol of a hook declares a `HookName` and the one of a watch condition a `ConditionName` the same way; one that exports several of these roles, or one of them and an action, declares a constant per role, `GUARD_NAME`, `HOOK_NAME` and `CONDITION_NAME`, in place of `NAME`. The symbol of an action declares none: an action is named after the operation that runs it, or after its method on an edge the interface declares itself |
 | `@GraphPeers(Items.class)` on `Orders` | `OrdersItems.Watch`, `.Watches`, `.When`, `.Submachine`, `.Submachines` and `.Exit`, in the owner's package |
 | Machine `Tickets` | `TicketsRuntime`, including `KEY`, graph construction, `graph(...)` and its collaborator-free twin [`structure()`](graph-inspection.md#a-definition-without-collaborators), and facade implementation; its public constructor takes a `StateMachine<Ticket, TicketState, TicketTransition>` and implements `Tickets` over it, each operation calling its `execute(...)`, each check its `eligibility(...)`, each choice its `choose(...)` and each choice check its `chooseEligibility(...)`, the selector's `execute(entity, id)` and `eligibility(entity, id)` calling the operation or the check without input declared for `id`, and refuses a null machine with `NullPointerException` |
 | Set `TicketMachines` | `TicketMachinesRuntime`, including the generated builder |
@@ -325,15 +329,16 @@ a reflective lookup. The facade calls the selected declaration directly, preserv
 
 ### Generated graph annotation elements
 
-In this table, `S` is the machine's state enum, `T` its transition enum and `P` a property symbol class.
+In this table, `S` is the machine's state enum, `T` its transition enum, `R` the enum of its rejection reasons and `P` a
+property symbol class.
 
 | Annotation | Target | Required elements | Optional elements |
 | --- | --- | --- | --- |
 | `Definition` | type | `initial: S`, `state: P`, `id: P` | `terminals: S[]`, `allowsCycle: S[]`, `afterCommit: HookSymbol`, `automaticChain: AutomaticChain` |
-| `StatePolicy` | type | `state: S[]`, `otherwise: String` | None |
+| `StatePolicy` | type | `state: S[]`, `otherwise: R` | None |
 | `Transition` | type, method | `id: T`, `from: S[]`, `to: S` | `action`, `guards`, `onFailure: T`, `failsOn`, `recoveries: Recovery[]`, `timeout`, `afterCommit`, `automatic: boolean`, `onFailureContinues: boolean`, `gate: boolean`, `external: boolean` |
 | `Recovery` | none, nested in `Transition.recoveries` | `kind: Class<? extends FailureKind>`, `transition: T` | `failsOn`, `continueChain: boolean` |
-| `Reject` | type | `from: S`, `transition: T`, `reason: String` | None |
+| `Reject` | type | `from: S`, `transition: T`, `reason: R` | None |
 | `AutomaticOrder` | type | `from: S`, `transitions: T[]` | None |
 | [`Check`](eligibility.md#check-through-the-facade) | method | `id: T` | None |
 | [`Choice`](choices.md#declare-a-choice) | method | `value: T[]` | None |

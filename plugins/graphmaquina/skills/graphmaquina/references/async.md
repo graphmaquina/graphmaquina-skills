@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Asynchronous work and timeouts
 
@@ -30,7 +30,7 @@ to continue. A custom executor determines its own scheduling; a direct executor 
 operation runs on the executor of the machine you called, the exit of a sub-machine it ends included, and the
 binding of a sub-machine is checked when the operation starts running, not when it is submitted.
 
-![Direct invocation waits on the caller thread; machine.async uses the default virtual-thread executor to run the operation while the caller receives a future. Both paths wait for the action stage before committing.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/async-execution.svg)
+![Direct invocation waits on the caller thread; machine.async uses the default virtual-thread executor to run the operation while the caller receives a future. Both paths wait for the action stage before committing.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/async-execution.svg)
 
 The two calling styles with an asynchronous action, step by step:
 
@@ -80,7 +80,7 @@ This example adds a review service, which the asynchronous guard `canStart` and 
 call, to the ticket domain. Reuse
 `Ticket.java`, `TicketState.java` and `TicketTransition.java` from the
 [quickstart](quickstart.md), with the same Gradle or Maven configuration and
-dependencies. Add the following five files under `src/main/java/com/example/tickets/`. They can coexist with
+dependencies. Add the following six files under `src/main/java/com/example/tickets/`. They can coexist with
 the synchronous quickstart: a second machine over the same three types is its own graph.
 
 The service contract returns stages; the example implementation controls their completion explicitly so
@@ -96,6 +96,31 @@ import java.util.concurrent.CompletionStage;
 public interface TicketReviewService {
     CompletionStage<Boolean> canStart(String ticketId);
     CompletionStage<Boolean> approved(String ticketId);
+}
+```
+
+### AsyncTicketRefusal.java
+
+```java
+package com.example.tickets;
+
+import io.github.graphmaquina.api.RejectionReason;
+
+public enum AsyncTicketRefusal implements RejectionReason {
+    SUBMIT_FIRST("submit the ticket first"),
+    IN_REVIEW("approve or decline the ticket"),
+    NOT_ELIGIBLE("ticket is not eligible");
+
+    private final String text;
+
+    AsyncTicketRefusal(String text) {
+        this.text = text;
+    }
+
+    @Override
+    public String text() {
+        return text;
+    }
 }
 ```
 
@@ -126,7 +151,7 @@ public final class AsyncTicketActions {
         String ticketId = ctx.entity().getId();
         return reviews.canStart(ticketId).thenApply(allowed -> allowed
                 ? GuardResult.pass()
-                : GuardResult.reject("ticket is not eligible"));
+                : GuardResult.reject(AsyncTicketRefusal.NOT_ELIGIBLE));
     }
 
     @GraphAction
@@ -160,14 +185,14 @@ import io.github.graphmaquina.api.Machine;
 import io.github.graphmaquina.api.Outcome;
 import java.io.IOException;
 
-@GenerateGraphApi
+@GenerateGraphApi(reasons = AsyncTicketRefusal.class)
 @AsyncTicketsGraph.Definition(
     initial = OPEN,
     terminals = {DONE, FAILED},
     state = TicketRefs.State.class,
     id = TicketRefs.Id.class)
-@AsyncTicketsGraph.StatePolicy(state = OPEN, otherwise = "submit the ticket first")
-@AsyncTicketsGraph.StatePolicy(state = REVIEW, otherwise = "approve or decline the ticket")
+@AsyncTicketsGraph.StatePolicy(state = OPEN, otherwise = AsyncTicketRefusal.SUBMIT_FIRST)
+@AsyncTicketsGraph.StatePolicy(state = REVIEW, otherwise = AsyncTicketRefusal.IN_REVIEW)
 @AsyncTicketsGraph.Transition(id = TicketTransition.DECLINE, from = REVIEW, to = FAILED)
 public interface AsyncTickets extends Machine<Ticket, TicketState, TicketTransition> {
     @AsyncTicketsGraph.Transition(
@@ -294,7 +319,7 @@ An unexpected exception, such as `IllegalStateException`, completes the operatio
 There are two layers of result. A future that completes normally does not imply `Outcome.Applied`:
 `Rejected`, `Ignored` and a handled `Failed` are normal values too.
 
-![The operation future branches into normal completion carrying Applied, Failed, Rejected or Ignored, and exceptional completion carrying a technical or post-commit failure. Watch reactions and automatic steps must also be inspected.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/async-future-results.svg)
+![The operation future branches into normal completion carrying Applied, Failed, Rejected or Ignored, and exceptional completion carrying a technical or post-commit failure. Watch reactions and automatic steps must also be inspected.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/async-future-results.svg)
 
 With the `tickets` and `ticket` from the example, this fragment reacts to completion without joining:
 

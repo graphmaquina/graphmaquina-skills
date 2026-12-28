@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Testing samples: recovery, sub-machines, automatic transitions and the call's flow
 
@@ -19,7 +19,7 @@ route a call took on the call's outcome, and the rules an edge declares on the d
 These samples use the publication machine of that guide section. `graph(action)` declares it with `action` on
 `PUBLISH`, `asyncGraph(action)` declares it with an asynchronous one, and `machine(graph)` builds a standalone
 machine with a five-second `asyncTimeout`.
-[TestingGuideFragmentsTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-test/src/test/java/consumer/TestingGuideFragmentsTest.java) writes out
+[TestingGuideFragmentsTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-test/src/test/java/consumer/TestingGuideFragmentsTest.java) writes out
 those helpers and the publication types, cuts the samples out of this page, compiles them against the published
 jars and runs them.
 
@@ -29,7 +29,7 @@ without a kind, which the fallback takes:
 ```java
 ServiceUnavailableException down = new ServiceUnavailableException("provider down");
 ActionProbe<Publication, PublicationState, PublicationChange> publish = ActionProbe
-        .<Publication, PublicationState, PublicationChange>create("publish", CallTrace.create())
+        .<Publication, PublicationState, PublicationChange>create(new ActionName("publish"), CallTrace.create())
         .thenReturn(ActionOutcome.failed(PublicationFailures.Rejected.class, "content rejected"))
         .thenThrow(down)
         .thenReturn(ActionOutcome.failed("invalid response"));
@@ -128,7 +128,7 @@ A state can hold a sub-machine, which the [programmatic DSL](dsl.md) declares wi
 `submachine(...)`. These samples use an order whose `PAYING` state holds its payment. `orders()` declares the order
 graph: its binding reaches the payment of an order and the order of a payment, and the payment's terminal states
 `CAPTURED` and `DECLINED` exit through `PAY` and `REFUSE`. `ORDERS` and `PAYMENTS` are the keys of the two machines.
-[TestingGuideFragmentsTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-test/src/test/java/consumer/TestingGuideFragmentsTest.java) writes out
+[TestingGuideFragmentsTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-test/src/test/java/consumer/TestingGuideFragmentsTest.java) writes out
 those helpers and types, and the ones named below, cuts the samples out of this page, compiles them against the
 published jars and runs them.
 
@@ -193,12 +193,12 @@ try (MachineRegistry registry = registry(orders())) {
     registry.of(ORDERS).execute(order, OrderChange.CHECKOUT);
     assertThat(registry.of(ORDERS).execute(order, OrderChange.PAY)).isRejected()
             .isReservedExit()
-            .hasReason("PAY leaves PAYING only when its sub-machine ends");
+            .hasExplanation("PAY leaves PAYING only when its sub-machine ends");
 
     registry.of(ORDERS).execute(order, OrderChange.ABANDON);
     assertThat(registry.of(PAYMENTS).execute(payment, PaymentChange.CAPTURE)).isRejected()
             .isDetached()
-            .hasReason("no parent holds it in PAYING");
+            .hasExplanation("no parent holds it in PAYING");
 }
 ```
 
@@ -237,32 +237,32 @@ of the second:
 ```java
 CallTrace trace = CallTrace.create();
 GuardProbe<Order, OrderState, OrderChange> inStock = GuardProbe
-        .<Order, OrderState, OrderChange>create("inStock", trace)
+        .<Order, OrderState, OrderChange>create(new GuardName("inStock"), trace)
         .otherwiseReturn(GuardResult.pass());
 ActionProbe<Order, OrderState, OrderChange> confirm = ActionProbe
-        .<Order, OrderState, OrderChange>create("confirm", trace)
+        .<Order, OrderState, OrderChange>create(new ActionName("confirm"), trace)
         .otherwiseReturn(ActionOutcome.ok());
-HookProbe<Order> receipt = HookProbe.<Order>create("receipt", trace).otherwiseSucceed();
+HookProbe<Order> receipt = HookProbe.<Order>create(new HookName("receipt"), trace).otherwiseSucceed();
 TransitionRecorder recorder = TransitionRecorder.create();
 Payment payment = new Payment("p5");
 Order order = new Order("o5", payment);
 try (MachineRegistry registry = registry(
         orders((TransitionBuilder<Order, OrderState, OrderChange> pay) -> pay
-                .guard("inStock", inStock)
-                .action("confirm", confirm)
-                .afterCommit("receipt", receipt)),
+                .guard(new GuardName("inStock"), inStock)
+                .action(new ActionName("confirm"), confirm)
+                .afterCommit(new HookName("receipt"), receipt)),
         recorder)) {
     registry.of(ORDERS).execute(order, OrderChange.CHECKOUT);
     registry.of(PAYMENTS).execute(payment, PaymentChange.CAPTURE);
 }
-trace.assertNamesExactly("inStock", "confirm", "receipt");
+trace.assertNamesExactly(inStock.name(), confirm.name(), receipt.name());
 assertThat(confirm.calls().single()).hasNoInput();
 recorder.assertRecorded()
         .hasSize(2)
         .hasKeysExactly(ORDERS, PAYMENTS)
         .forEntity(PAYMENTS, payment).single()
         .isApplied().records().forEntity(ORDERS, order).single()
-        .hasTransition(OrderChange.PAY).hasActionNamed("confirm").hasDepth(1);
+        .hasTransition(OrderChange.PAY).hasActionNamed(new ActionName("confirm")).hasDepth(1);
 ```
 
 ### An asynchronous exit
@@ -386,7 +386,7 @@ the final entry. Build the machine on a clock the test controls.
 
 These samples use the `graph(action)` helper, the publication types and their machine key `KEY` of
 [failure kinds and recovery rules](#failure-kinds-and-recovery-rules), and build their machine here.
-[TestingGuideFragmentsTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-test/src/test/java/consumer/TestingGuideFragmentsTest.java) writes out
+[TestingGuideFragmentsTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-test/src/test/java/consumer/TestingGuideFragmentsTest.java) writes out
 that helper and those types, cuts the samples out of this page, compiles them against the published jars and runs
 them, the four in one method.
 
@@ -455,7 +455,7 @@ trail:
 
 ```java
 HookRef<Publication, PublicationState, PublicationChange> announce = new HookRef<>(
-    "announce",
+    new HookName("announce"),
     (Publication publication, CommitContext<PublicationState, PublicationChange> commit) ->
         commit.flow().put(receipt, "announced " + publication.id));
 CommitContext<PublicationState, PublicationChange> commit = new CommitContext<>(
@@ -488,7 +488,7 @@ TrailAssert.assertThat(entries)
         .isInTimeOrder();
 ```
 
-The shop's [OrderFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/OrderFlowTest.java)
+The shop's [OrderFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/OrderFlowTest.java)
 asserts the flow and the trail of a cancellation that commits, and those of one that aborts, which
 [failures and the journal](testing-samples.md#failures-and-the-journal) shows. Its set is built with `recordTrail()`, on the system
 clock, so it asserts the entries of a trail and their order, never their instants.

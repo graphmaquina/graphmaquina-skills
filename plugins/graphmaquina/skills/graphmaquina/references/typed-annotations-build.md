@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Building with the typed graph API
 
@@ -251,9 +251,9 @@ when `options.fork` is set with `forkOptions.javaHome` or `forkOptions.executabl
 `options.encoding`. The generated sources are written in that encoding, a character it cannot represent as a
 `\uXXXX` escape; without an encoding, the generator reads and writes UTF-8. The companions the annotation
 processor generates hold ASCII only: javac writes them in that encoding too, so the processor writes every other
-character, of a name or of a text such as a policy's `otherwise`, as a `\uXXXX` escape. The generation never runs
-the compile task's argument providers, which may need files that other tasks write first; `prepare-compile`
-refuses providers that change the release or the encoding.
+character, of a name or of a text that quotes a name, such as the message of an exception, as a `\uXXXX` escape.
+The generation never runs the compile task's argument providers, which may need files that other tasks write first;
+`prepare-compile` refuses providers that change the release or the encoding.
 
 ### What the plugin does to the compilation
 

@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Runtime exceptions
 
@@ -71,7 +71,7 @@ classDiagram
 | `CommitFailedException` | Phase `COMMIT`: the commit stopped before its first setter, because the pre-commit check failed or reading the states or grouping the log by entity threw (`NONE` written), or a setter threw (`PARTIAL`); inspect `applied()`, `failedEntity()` and `pending()` before retrying. |
 | `AfterCommitException` | A hook threw: phase `HOOK`, every state written; `hop()`, `records()` and `starts()` say what. |
 | `EligibilityCheckException` | An eligibility check could not answer: reading the entity's identity or state failed, a sub-machine's binding check failed, or a guard threw, returned null, or returned a stage that was null, failed or answered null, or whose wait timed out against the machine's `asyncTimeout`, counted from the start of the check, was interrupted, or was refused by the thread's `ForkJoinPool`. Its cause is what the application threw, unwrapped from `CompletionException` and `ExecutionException`, or the engine's own exception: `UninitializedStateException`, a `NullPointerException` for an identity that returned null, `AmbiguousParentException`, `AmbiguousIdentityException`, `TimeoutException`, `InterruptedException`, after which the thread is still interrupted, `RejectedExecutionException`, or the `ReentrantTransitionException` that refuses a held parent found by the binding check of a check that a guard started; there is none when a guard returned null as a verdict or as a stage, when a stage answered null, or when a `parentOf` or a `childOf` returned null. What a guard threw is its `guardFailure()`, and a guard that declares that type in `propagates` makes the check throw it instead. It is no `CallFailedException`: a check is not a call, so it has no call, phase, states written, journal or flow. Its message reads `eligibility of <ID> for <key>#<identity> <FROM> could not be decided: <reason>`, with the key alone when the identity could not be read and `?` for a state not read. A choice check throws the one of the first candidate whose check could not answer, which `<ID>` names, and checks no later candidate. An `Error` propagates as itself, and so do, for a check that a guard starts, what its entity's identity function throws, the `NullPointerException` of a function that returns null and what its identity's `equals` throws, since that check runs them before it starts, the `equals` only when an enclosing call or check holds an entity of that machine. |
-| `InvalidGraphException` | Programmatic DSL definition failed validation; inspect `problems()`, each a code and a message, or `codes()`. |
+| `InvalidGraphException` | A graph failed validation as it was built: in the DSL's `build()` or, for an annotated machine, in `graph(...)` or `structure()` of its companion or in `builder(...)` of its set, when it has a problem that its compilation could not see, such as a blank reason (`SG103`). Inspect `problems()`, each a code and a message, or `codes()`. |
 
 A refused request is not an exception. `Rejected` with `RejectionKind.NO_TRANSITION` is the ordinary answer
 when no edge carries the requested identifier from the entity's current state. These are not HTTP status
@@ -93,7 +93,7 @@ each exception exposes what identifies its cause:
 | `CascadeDepthExceededException` / `WatchChainExceededException` / `AutomaticChainExceededException` | `maxDepth()` / `maxChain()` / `maxChain()` |
 | `PoisonedUnitOfWorkException` | `original()`, the failure that poisoned the transaction |
 | `CommitFailedException` | `applied()`, `failedEntity()`, `pending()` |
-| `AfterCommitException` | `hook()`, `hop()`, `records()`, `starts()` |
+| `AfterCommitException` | `hook()`, a `HookName`, `hop()`, `records()`, `starts()` |
 | `AmbiguousIdentityException` | `key()`, `id()`, `first()`, `second()` |
 | `AmbiguousParentException` | `child()`, `parents()`, `nodes()` |
 | `UnknownFacadeException` / `UnknownPeerMachineException` | `requested()`, `registered()` |
@@ -108,19 +108,22 @@ that throwable's type in `propagates` makes the application's call, or the check
 the observers heard of it, as [guard evidence](guard-evidence.md#when-reading-the-evidence-fails) explains.
 
 An abort describes one step. The aborts raised for the caller of a cascade or a peer read describe the cascading
-caller's own step, so their `key()`, `entity()`, `from()`, `transition()` and `to()` are the action's, not the peer's:
-a cycle, the depth limit, the abort that names a failed cascade (`the cascade to <key> failed: …`, raised when the
-failure is not one of the call's own), `COLLECT`'s `CascadeException` and a `PoisonedUnitOfWorkException`. An abort of
-the peer's own step, such as a rejection inside the cascade, reaches the action as it is and describes the peer's step.
-An abort raised because a terminal state maps to no exit, or because the exit would run deeper than `maxCascadeDepth`,
-describes the step that ended: the child's step whose terminal state selected the exit or, when the child already
-stood in a terminal state as its parent entered the bound state, the step that entered it. An abort of the exit's own
-step, such as a rejection inside the exit, describes the parent's exit step. In `AbortDetails`, `transition()` is the identifier of the step the abort describes, which can be a cascaded
-identifier, a recovery, an exit or the identifier a watch selected rather than the call's own; `action()` is empty for
-a guard, a rejection, the watch-chain limit and an abort raised for the caller of a cascade or a peer read; and
-`cascadePath()` lists the entities in flight, outermost first, as `key#identity`. A call failure's message names states
-and identifiers by `name()` and entities as `key#identity`, never through an entity's `toString()`. `InvalidGraphException`
-lists `problems()`, and `codes()`, by code, then origin state, then identifier, and its message reads
+caller's own step, so their `key()`, `entity()`, `from()`, `transition()` and `to()` are the action's, not the peer's: a
+cycle, the depth limit, the abort that names a failed cascade (`the cascade to <key> failed: …`, raised when the failure
+is not one of the call's own), `COLLECT`'s `CascadeException` and a `PoisonedUnitOfWorkException`. An abort of the
+peer's own step, such as a rejection inside the cascade, reaches the action as it is and describes the peer's step. An
+abort raised because a terminal state maps to no exit, or because the exit would run deeper than `maxCascadeDepth`,
+describes the step that ended: the child's step whose terminal state selected the exit or, when the child already stood
+in a terminal state as its parent entered the bound state, the step that entered it. An abort of the exit's own step,
+such as a rejection inside the exit, describes the parent's exit step. In `AbortDetails`, `transition()` is the
+identifier of the step the abort describes, which can be a cascaded identifier, a recovery, an exit or the identifier a
+watch selected rather than the call's own; `action()` is empty for a guard, a rejection, the watch-chain limit and an
+abort raised for the caller of a cascade or a peer read; and `cascadePath()` lists the entities in flight,
+outermost first, each a `CascadeStep`: its `key()`, its `identityText()`, the identity as it printed when the call
+failed, and a `toString()` of `key#identity`. A call failure's message names states and identifiers by `name()` and entities as
+`key#identity`, never through an entity's `toString()`. `InvalidGraphException` lists `problems()`, and `codes()`, by
+code, then origin state, then identifier. A code is a constant of the enum
+`io.github.graphmaquina.diagnostic.DiagnosticCode`, so a code that does not exist does not compile. Its message reads
 `the graph <key> has <n> problem(s):` followed by one `[code] message` line per problem.
 
 A throwable from application code that the engine does not classify where it happens, such as an identity's

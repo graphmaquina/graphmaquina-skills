@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # The call's flow
 
@@ -16,7 +16,7 @@ flow and cascades CANCEL to the items, whose steps put their restocks; each writ
 the trail lists each hop with its instant. The commit writes the states, the hooks apply the restocks, and the
 caller receives the flow frozen in the outcome. A failure route drops what its step took and wrote, while earlier
 writes stay. When an item is PACKED, its element aborts and is dropped, the cascade aborts the call, nothing
-commits, and the failure's flow keeps the other writes and ends its trail with Failed.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/docs/images/call-flow.svg)
+commits, and the failure's flow keeps the other writes and ends its trail with Failed.](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/docs/images/call-flow.svg)
 
 The same cancellation as a sequence, for one item, with the shop's actions and hook:
 
@@ -43,13 +43,13 @@ and gets a `FlowView`, without `put` or `remove`. A hook that takes a `CommitCon
 `commit.flow()`, a `FlowContext`, once the call committed; a hook that takes the entity alone does not see it. A value
 lives under a `FlowKey`, a name and a class: two keys with the same name and class read and write the same value.
 Declare each key once, where every step that uses it can see it, as the shop does in
-[ShopFlow.java](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/main/java/io/github/graphmaquina/example/ShopFlow.java):
+[ShopFlow.java](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/main/java/io/github/graphmaquina/example/ShopFlow.java):
 
 ```java
 public final class ShopFlow {
 
-    public static final FlowKey<String> CANCELLATION =
-            FlowKey.visible("cancellation", String.class);
+    public static final FlowKey<BatchId> CANCELLATION =
+            FlowKey.visible("cancellation", BatchId.class);
 
     private ShopFlow() { }
 
@@ -61,7 +61,7 @@ public final class ShopFlow {
 
 `restockOf` gives each item a key of its own, named after the item's identifier: every step of the call shares the
 flow, so the restocks of two items under one key would replace each other. `Restock` is a record of the shop,
-`Restock(String batch, Order order)`.
+`Restock(BatchId batch, Order order)`, and so is `BatchId(String value)`, which names a batch.
 
 A key reports its `name()`, its `type()` and whether it is `visible()`. Visibility only decides whether a `TRACE` line
 of a write prints the value, as [logs](logs.md#line-formats) say; it is not part of a key's equality, so
@@ -75,14 +75,14 @@ current value.
 
 A cascaded step and the exit of a sub-machine receive no `input()`. When they need a value the caller passed, the
 action that received it copies it into the flow before it cascades. The shop's `Orders` facade declares
-`cancel(Order order, String cancellationId)`, whose identifier names the batch the order's items go back to stock in.
+`cancel(Order order, BatchId cancellationId)`, whose identifier names the batch the order's items go back to stock in.
 The order's `cancel` action copies it into the flow for each item it cancels. The operation refuses a null
 identifier before the call starts, so the action always finds one:
 
 ```java
 @GraphAction
 public ActionOutcome cancel(TransitionContext<Order, OrderStatus, OrderTransition> ctx) {
-    ctx.flow().put(ShopFlow.CANCELLATION, ctx.input(String.class).orElseThrow());
+    ctx.flow().put(ShopFlow.CANCELLATION, ctx.input(BatchId.class).orElseThrow());
     ctx.cascadeAll(Items.class, ctx.entity().items(), ItemTransition.CANCEL, CascadePolicy.COLLECT);
     return ActionOutcome.ok();
 }
@@ -97,7 +97,7 @@ restock in the flow and changes no entity, for the reason the next paragraphs gi
 ```java
 @GraphAction
 public ActionOutcome restock(TransitionContext<Item, ItemStatus, ItemTransition> ctx) {
-    String batch = ctx.flow().get(ShopFlow.CANCELLATION).orElseThrow();
+    BatchId batch = ctx.flow().get(ShopFlow.CANCELLATION).orElseThrow();
     Order order = ctx.flow().entity(Order.class).orElseThrow();
     ctx.flow().put(ShopFlow.restockOf(ctx.entity()), new Restock(batch, order));
     return ActionOutcome.ok();
@@ -165,7 +165,7 @@ Hooks run in the order of the committed hops, so the order lists its items in th
 When the step of an item aborts, for instance because the item is `PACKED` and has no `CANCEL` edge, the `COLLECT`
 cascade aborts the call once it tried every item: nothing commits, no hook runs, and no item gets a batch, although
 the flow the failure hands out holds the restock of every item whose step completed.
-[OrderFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/OrderFlowTest.java) asserts the
+[OrderFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/OrderFlowTest.java) asserts the
 cancellation that commits and the one that aborts. When an action fails after its put and its step takes a failure
 route, the route drops the write, and the hook that runs for the recovering hop finds nothing. Had `restock` set the
 batch on the item itself, the item would keep it in both cases.
@@ -186,7 +186,7 @@ fails freezes it as it stood when the call failed. The caller reads it as `flow(
 with the cancellation the call recorded, whether the call returned or failed:
 
 ```java
-static Optional<String> cancellation(Orders orders, Order order, String cancellationId) {
+static Optional<BatchId> cancellation(Orders orders, Order order, BatchId cancellationId) {
     try {
         return orders.cancel(order, cancellationId).flow().get(ShopFlow.CANCELLATION);
     } catch (CallFailedException failure) {
@@ -251,7 +251,7 @@ Since the root machine decides and every machine of the set records, every call 
 trail, the peers it cascades to and the exits of sub-machines its steps run included, and so do each watch reaction
 and each automatic attempt, whose machine is one of the set. The set has no variant for one of its machines: a registry
 built with `StateMachines.Builder`, as above, chooses machine by machine. The shop's
-[OrderFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/OrderFlowTest.java) builds its set
+[OrderFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/OrderFlowTest.java) builds its set
 with `recordTrail()`, and reads in the trail of a cancellation the order's hop, then the hop of each item.
 
 `flow().trail()` lists `FlowEntry` values, in the order the call took them, cascaded steps, the exits of sub-machines
@@ -261,7 +261,7 @@ and sub-machine starts included:
 | --- | --- | --- |
 | `FlowEntry.Hop` | Each hop the call took | `hop()`, the hop's `TransitionRecord`, which in an outcome, and in an `AfterCommitException`, is the very instance its `records()` lists. On the hop of a failure route, `recovery()` holds what failed: the identifier of the transition whose step failed, the reason, the throwable if one failed the step, and the failure kind the outcome reports, if any: the one a returned failure named, or the one of the recovery rule whose type routed the throwable. |
 | `FlowEntry.Start` | Each sub-machine the call started | `start()`, the start's `SubmachineStart`, which in an outcome, and in an `AfterCommitException`, is the very instance its `starts()` lists. |
-| `FlowEntry.Rejected` | Last, when the call returns `Outcome.Rejected` | The root call's machine key and entity, the state, the identifier the caller asked for, or the one the watch selected in a reevaluation, whose call requests none, the `RejectionKind`, the reason and the guard that rejected, if one did. |
+| `FlowEntry.Rejected` | Last, when the call returns `Outcome.Rejected` | The root call's machine key and entity, the state, the identifier the caller asked for, or the one the watch selected in a reevaluation, whose call requests none, the `RejectionKind`, the reason, and the guard that rejected and the [detail](guard-evidence.md#refuse-with-data) it gave, if any. `text()` answers the refusal in words. |
 | `FlowEntry.Failed` | Last, when the call throws a `CallFailedException`, unless the clock throws as the call reads its instant | `failure()`, a `CallFailure` equal to the one the observers receive: the phase, `statesWritten()`, which says what the call wrote, and the exception. |
 
 Each entry's `at()` is read on the root machine's clock. A hop's or a start's is read right after the call took
@@ -284,7 +284,7 @@ static List<String> timeline(FlowView flow) {
             case FlowEntry.Start start -> start.start().child() + " started in "
                     + start.start().initial();
             case FlowEntry.Rejected rejected -> "rejected " + rejected.transition() + ": "
-                    + rejected.reason();
+                    + rejected.text();
             case FlowEntry.Failed failed -> "failed in " + failed.failure().phase() + ": "
                     + failed.failure().error().getMessage();
         };

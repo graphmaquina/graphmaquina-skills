@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Programmatic DSL
 
@@ -28,6 +28,8 @@ import io.github.graphmaquina.api.GuardResult;
 import io.github.graphmaquina.api.MachineKey;
 import io.github.graphmaquina.api.Outcome;
 import io.github.graphmaquina.dsl.StateGraph;
+import io.github.graphmaquina.name.ActionName;
+import io.github.graphmaquina.name.GuardName;
 import io.github.graphmaquina.runtime.MachineRegistry;
 import io.github.graphmaquina.runtime.StateMachines;
 
@@ -41,21 +43,23 @@ public final class ProgrammaticTickets {
                 .initial(TicketState.OPEN)
                 .terminal(TicketState.DONE)
                 .terminal(TicketState.FAILED)
-                .allowsCycle(TicketState.OPEN)
-                .statePolicy(TicketState.OPEN, "submit the ticket first")
-                .statePolicy(TicketState.REVIEW, "approve, reject or decline the ticket")
-                .reject(TicketState.OPEN, TicketTransition.APPROVE, "approval requires review")
+                .allowsCycle(TicketState.REVIEW)
+                .statePolicy(TicketState.OPEN, TicketRefusal.SUBMIT_FIRST)
+                .statePolicy(TicketState.REVIEW, TicketRefusal.IN_REVIEW)
+                .reject(TicketState.OPEN, TicketTransition.APPROVE, TicketRefusal.REVIEW_REQUIRED)
                 .transition(TicketTransition.SUBMIT, TicketState.OPEN, TicketState.REVIEW)
-                    .guard("hasTitle", ctx -> ctx.entity().getTitle().isBlank()
-                            ? GuardResult.reject("a ticket needs a title") : GuardResult.pass())
+                    .guard(new GuardName("hasTitle"), ctx -> ctx.entity().getTitle().isBlank()
+                            ? GuardResult.reject(TicketRefusal.NO_TITLE) : GuardResult.pass())
                     .endTransition()
                 .transition(TicketTransition.APPROVE, TicketState.REVIEW, TicketState.DONE)
-                    .action("approve", ctx -> ctx.entity().isAccepted()
+                    .action(new ActionName("approve"), ctx -> ctx.entity().isAccepted()
                             ? ActionOutcome.ok() : ActionOutcome.failed("approval declined"))
                     // a failed approval takes DECLINE, from REVIEW to FAILED
                     .onFailure(TicketTransition.DECLINE)
                     .endTransition()
                 .transition(TicketTransition.DECLINE, TicketState.REVIEW, TicketState.FAILED)
+                    .endTransition()
+                .transition(TicketTransition.RETOUCH, TicketState.REVIEW, TicketState.REVIEW)
                     .endTransition()
                 .transition(TicketTransition.REJECT, TicketState.REVIEW, TicketState.OPEN)
                     .endTransition()
@@ -74,8 +78,8 @@ public final class ProgrammaticTickets {
 ```
 
 The definition differs from the quickstart's on purpose: `SUBMIT` has no `register` action, the acceptance check moved to `APPROVE`'s action,
-`DECLINE` leaves `REVIEW` as `APPROVE`'s `onFailure` instead of leaving `OPEN` as `SUBMIT`'s, and there is no
-self-loop, auto-approval or commit hook. Add them through the DSL when that behavior is required.
+`DECLINE` leaves `REVIEW` as `APPROVE`'s `onFailure` instead of leaving `OPEN` as `SUBMIT`'s, `RETOUCH` has no action,
+and there is no auto-approval or commit hook. Add them through the DSL when that behavior is required.
 
 ## Declare a graph
 
@@ -118,16 +122,20 @@ second throws `IllegalStateException` at once. `gate()` marks a self-loop that o
 edge another system takes, as [gates and external edges](edge-kinds.md) explains. `guard(name, guard, types)` and
 `asyncGuard(name, guard, types)` also list the failures the guard propagates to the caller, as
 [guard evidence](guard-evidence.md#when-reading-the-evidence-fails) explains; a forbidden type is `SG302`. `statePolicy`
-and `reject` word the answers a node gives. A state has exactly the edges you declare.
+and `reject` take the reason a node answers with, a constant of an enum that implements `RejectionReason`. A state has
+exactly the edges you declare.
 
-A guard or an action is named by the name given or, without one, by the simple name of its class. A lambda, a
-method reference or an anonymous class has no such name, so it needs the overload that takes one: `build()` reports
-`SG106` without it, and `SG107` for a blank name. `build()` refuses a second guard of one name on an edge with
-`SG105`, as it refuses the same guard declared twice. An edge left open, or one that declares more than one action,
-`onFailure` or `timeout`, or a second `automatic()`, `gate()` or `external()`, fails `build()` with `SG507`; a missing or repeated `initial`
-is `SG201`. A null argument is refused at once with a `NullPointerException`. An edge's stage refuses every further
-call with `IllegalStateException` once `endTransition()` closed it, and once `build()` has run, even a `build()` that
-failed, every stage refuses further declarations, and a second `build()`, the same way.
+A guard or an action is named by the name given or, without one, by the simple name of its class. A lambda, a method
+reference or an anonymous class has no such name, so it needs the overload that takes one: `build()` reports `SG106`
+without it. A name has the type of what it names, `GuardName`, `ActionName`, `HookName` or `ConditionName`, so an action's
+name given to a guard does not compile; each is built from its text, as in `new ActionName("approve")`, and refuses a
+blank one with `IllegalArgumentException`. `build()` refuses a second guard
+of one name on an edge with `SG105`, as it refuses the same guard declared twice. An edge left open, or one that
+declares more than one action, `onFailure` or `timeout`, or a second `automatic()`, `gate()` or `external()`, fails
+`build()` with `SG507`; a missing or repeated `initial` is `SG201`. A null argument is refused at once with a
+`NullPointerException`. An edge's stage refuses every further call with `IllegalStateException` once `endTransition()`
+closed it, and once `build()` has run, even a `build()` that failed, every stage refuses further declarations, and a
+second `build()`, the same way.
 
 `build()` first reports what an edge, the initial state or a watch gets wrong on its own, and duplicate keys. The
 structural checks, policies, terminal states, reachability, cycles, failure routes, watch targets and the bindings of
@@ -141,22 +149,22 @@ every code.
 asynchronous action, with `IllegalArgumentException`. A definition assembled from them by hand gets none of the graph
 checks `build()` runs, such as reachability, cycles or failure routes, so the DSL or the annotations are the way to a
 validated graph. Such a definition implements `automaticFrom(state)` itself: the runtime asks only it for the automatic
-edges of a state, so it must list exactly the edges leaving that state that are marked `automatic`, and always the
-same ones, since a registry reads it for every state once as it is built to learn whether its calls run automatic
-chains at all. The records' constructors check what they can: an outcome's `Rejected` needs a non-blank reason and a
-guard name only for `GUARD`, a `Failed` a non-blank reason and a valid failure kind, a `CallFailure` a phase that
-matches its `statesWritten`, a `MachineCall` an identifier of its own catalogue, one for an `EXECUTE` and none for any
-other request, a reaction only for a `REEVALUATE` and an automatic step only for an `ADVANCE`, a `TransitionSpec` a
-positive timeout, a `WatchSpec` at least one rule, and named references a non-blank name. The outcome constructors
-without `starts`, `failureKind` or `flow` report none and give `FlowView.empty()`. A hand-built `TransitionSpec` whose
-`failsOn` holds an interface type can make the order of its entries change the route, which the DSL and the annotations
-never allow. The `TransitionSpec` constructor without `recoveryRules`, `automatic` and `onFailureContinues` declares no
-rule and neither flag, and a `SubmachineSpec` copies its exits, in order, into an unmodifiable map and refuses a null
-terminal or identifier with `NullPointerException`. The `dsl` package also holds the outline records and
-`MachineOutlineValidator` that the DSL and the annotation processor share to check a graph by names; building a graph
-does not need them. `MachineOutlineValidator.validate(outline)` returns the problems sorted by code, origin state and
-identifier, and the outline records refuse empty or repeated states, repeated identifiers and unknown names with
-`IllegalArgumentException`.
+edges of a state, so it must list exactly the edges leaving that state that are marked `automatic`, and always the same
+ones, since a registry reads it for every state once as it is built to learn whether its calls run automatic chains at
+all. The records' constructors check what they can: an outcome's `Rejected` needs a guard name for `GUARD`, and takes
+one, or a detail, only for that kind, a `Failed` a non-blank reason and a valid failure kind, a `CallFailure` a phase
+that matches its `statesWritten`, a `MachineCall` an identifier of its own catalogue, one for an `EXECUTE` and none for
+any other request, a reaction only for a `REEVALUATE` and an automatic step only for an `ADVANCE`, a `TransitionSpec` a
+positive timeout, a `WatchSpec` at least one rule, and the name of a guard, an action, a hook or a watch condition a
+non-blank text. The outcome constructors without `starts`, `failureKind` or `flow` report none and give
+`FlowView.empty()`. A hand-built `TransitionSpec` whose `failsOn` holds an interface type can make the order of its
+entries change the route, which the DSL and the annotations never allow. The `TransitionSpec` constructor without
+`recoveryRules`, `automatic` and `onFailureContinues` declares no rule and neither flag, and a `SubmachineSpec` copies
+its exits, in order, into an unmodifiable map and refuses a null terminal or identifier with `NullPointerException`. The
+`dsl` package also holds the outline records and `MachineOutlineValidator` that the DSL and the annotation processor
+share to check a graph by its `StateName`s, `TransitionName`s and `MachineName`; building a graph does not need them.
+`MachineOutlineValidator.validate(outline)` returns the problems sorted by code, origin state and identifier, and the
+outline records refuse empty or repeated states, repeated identifiers and unknown names with `IllegalArgumentException`.
 
 ## Watches and sub-machines
 
@@ -226,8 +234,8 @@ A `StateMachine` exposes `execute(entity, id)`, `execute(entity, id, input)`, `r
 `eligibility` methods of `StateMachine` are defaults as well, and so are its two `choose` and two `chooseEligibility`
 methods: each throws `UnsupportedOperationException`, and the machines the runtime builds implement them. An
 `eligibility` returns an `Eligibility`, a `choose` an `Outcome` and a `chooseEligibility` a `ChoiceEligibility`. A
-check runs the admission of `execute` without running the edge: `Eligible`, or `Ineligible` with the reason, the
-`RejectionKind` and the guard that `execute` would reject with. It answers for any identifier of the catalogue, as
+check runs the admission of `execute` without running the edge: `Eligible`, or `Ineligible` with the reason, the detail,
+the `RejectionKind` and the guard that `execute` would reject with. It answers for any identifier of the catalogue, as
 `execute` does, writes no state, runs no action, hook or watch reaction, and notifies no observer. A generated
 application facade intentionally presents the domain operations instead. Close the registry when its work is done:
 that closes the default executors it owns. A standalone machine's internal registry cannot be closed, so its default

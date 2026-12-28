@@ -1,4 +1,4 @@
-> GraphMaquina 2.0.10 documentation, copied from tag v2.0.10 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
+> GraphMaquina 2.0.11 documentation, copied from tag v2.0.11 of https://github.com/graphmaquina/graphmaquina. Other versions: https://graphmaquina.dev/v/latest/llms.txt
 
 # Choose the first admitted transition
 
@@ -34,17 +34,19 @@ choice is a call that the application makes, now, with an input that the guards 
 ## Declare a choice
 
 The shipment machine of the example module,
-[Shipments](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/main/java/io/github/graphmaquina/example/shipment/Shipments.java), declares
+[Shipments](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/main/java/io/github/graphmaquina/example/shipment/Shipments.java), declares
 `DELIVER` and `RETURN` on the interface, without an operation, and a choice `observe` over them, with its check
-`canObserve`:
+`canObserve`. Its policies and its guards refuse with the constants of `ShipmentRefusal`, the enum that `reasons` names.
+Each constant holds its words, as those of [TicketRefusal.java](quickstart.md#ticketrefusaljava) do, and they are what
+`explanation()` prints for a refusal:
 
 ```java
-@GenerateGraphApi
+@GenerateGraphApi(reasons = ShipmentRefusal.class)
 @ShipmentsGraph.Definition(initial = IN_TRANSIT, terminals = {DELIVERED, RETURNED},
         state = ShipmentRefs.Status.class, id = ShipmentRefs.Id.class)
-@ShipmentsGraph.StatePolicy(state = IN_TRANSIT, otherwise = Shipments.IN_TRANSIT_POLICY)
-@ShipmentsGraph.StatePolicy(state = DELIVERED, otherwise = Shipments.DELIVERED_POLICY)
-@ShipmentsGraph.StatePolicy(state = RETURNED, otherwise = Shipments.RETURNED_POLICY)
+@ShipmentsGraph.StatePolicy(state = IN_TRANSIT, otherwise = ShipmentRefusal.IN_TRANSIT)
+@ShipmentsGraph.StatePolicy(state = DELIVERED, otherwise = ShipmentRefusal.DELIVERED)
+@ShipmentsGraph.StatePolicy(state = RETURNED, otherwise = ShipmentRefusal.RETURNED)
 @ShipmentsGraph.Transition(id = DELIVER, from = IN_TRANSIT, to = DELIVERED, guards = ShipmentGuardsRefs.Delivered.class)
 @ShipmentsGraph.Transition(id = RETURN, from = IN_TRANSIT, to = RETURNED, guards = ShipmentGuardsRefs.Returned.class)
 public interface Shipments extends Machine<Shipment, ShipmentStatus, ShipmentTransition> {
@@ -56,10 +58,6 @@ public interface Shipments extends Machine<Shipment, ShipmentStatus, ShipmentTra
     /** Which of RETURN and DELIVER {@code observe} would run for the report now, without running it. */
     @ShipmentsGraph.Choice({RETURN, DELIVER})
     ChoiceEligibility<Shipment, ShipmentStatus, ShipmentTransition> canObserve(Shipment shipment, CarrierReport report);
-
-    String IN_TRANSIT_POLICY = "a shipment in transit is delivered or returned";
-    String DELIVERED_POLICY = "the shipment was delivered";
-    String RETURNED_POLICY = "the shipment went back to its sender";
 }
 ```
 
@@ -74,21 +72,24 @@ implements each: it refuses a null argument with a `NullPointerException` that n
 for the check, without the input for a method that takes none.
 
 The guards of the candidates, in
-[ShipmentGuards](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/main/java/io/github/graphmaquina/example/shipment/ShipmentGuards.java),
-read the carrier's report through `ctx.input(...)`, as the guards of an operation read its input:
+[ShipmentGuards](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/main/java/io/github/graphmaquina/example/shipment/ShipmentGuards.java),
+read the carrier's report through `ctx.input(...)`, as the guards of an operation read its input. Its `event()` is a
+`CarrierEvent`, an enum with the values `DELIVERED`, `RETURNED` and `DELAYED`:
 
 ```java
 @GraphGuard
 public static GuardResult delivered(GuardContext<Shipment, ShipmentStatus, ShipmentTransition> ctx) {
-    return reports(ctx, "delivered") ? GuardResult.pass() : GuardResult.reject("the carrier reported no delivery");
+    return reports(ctx, CarrierEvent.DELIVERED)
+            ? GuardResult.pass() : GuardResult.reject(ShipmentRefusal.NO_DELIVERY_REPORTED);
 }
 
 @GraphGuard
 public static GuardResult returned(GuardContext<Shipment, ShipmentStatus, ShipmentTransition> ctx) {
-    return reports(ctx, "returned") ? GuardResult.pass() : GuardResult.reject("the carrier reported no return");
+    return reports(ctx, CarrierEvent.RETURNED)
+            ? GuardResult.pass() : GuardResult.reject(ShipmentRefusal.NO_RETURN_REPORTED);
 }
 
-private static boolean reports(GuardContext<Shipment, ShipmentStatus, ShipmentTransition> ctx, String event) {
+private static boolean reports(GuardContext<Shipment, ShipmentStatus, ShipmentTransition> ctx, CarrierEvent event) {
     return ctx.input(CarrierReport.class).map(CarrierReport::event).filter(event::equals).isPresent();
 }
 ```
@@ -123,14 +124,14 @@ with the DSL does the same with `machine.supplyAsync(() -> machine.choose(entity
 `AsyncStateMachine` has no `choose`. It may start where a call may start: inside a call, from a guard, an action or an
 observer for instance, it is refused before it starts with `ReentrantTransitionException`, as `execute` is.
 
-In [ShipmentFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/shipment/ShipmentFlowTest.java),
+In [ShipmentFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/shipment/ShipmentFlowTest.java),
 a report of a delivery delivers the shipment:
 
 ```java
-Shipment shipment = new Shipment("s1");
+Shipment shipment = new Shipment(new ShipmentId("s1"));
 
 Outcome<Shipment, ShipmentStatus, ShipmentTransition> outcome =
-        shipments.observe(shipment, new CarrierReport("delivered"));
+        shipments.observe(shipment, new CarrierReport(CarrierEvent.DELIVERED));
 
 assertThat(outcome).isApplied().requestedTransition(DELIVER).movedTo(DELIVERED)
         .hasEntityState(Shipment::status, DELIVERED);
@@ -141,10 +142,10 @@ refusals of the candidates before the one it ran; the check reports them. A repo
 the shipment in transit:
 
 ```java
-Shipment shipment = new Shipment("s2");
+Shipment shipment = new Shipment(new ShipmentId("s2"));
 
 Outcome<Shipment, ShipmentStatus, ShipmentTransition> outcome =
-        shipments.observe(shipment, new CarrierReport("delayed"));
+        shipments.observe(shipment, new CarrierReport(CarrierEvent.DELAYED));
 
 RejectionsAssert<Shipment, ShipmentStatus, ShipmentTransition> rejections = assertThat(outcome).isIgnored()
         .hasReason(IgnoreReason.NO_CANDIDATE_ADMITTED).hasEntityState(Shipment::status, IN_TRANSIT)
@@ -174,9 +175,9 @@ Both report `entity()` and `from()`, the state the check read: the chosen candid
 candidate's for `NoneAdmitted`. Neither names a destination. `chosen()` returns the candidate, or empty, and
 `asChosen()` and `asNoneAdmitted()` return the answer as that variant, or empty. Each refusal is the
 `Eligibility.Ineligible` that [an eligibility check](eligibility.md#read-the-answer) of that candidate answers, with
-its kind, its reason and, for a guard, the guard's name. `refusedByGuard()` of a `NoneAdmitted` says whether a guard
-refused at least one candidate, rather than every candidate being refused before its guards ran, by its state's
-policy for one. A candidate may be a [gate](edge-kinds.md), whose guards answer the check as any edge's do.
+its kind, its reason and, for a guard, its name and the detail it gave, if any. `refusedByGuard()` of a `NoneAdmitted`
+says whether a guard refused at least one candidate, rather than every candidate being refused before its guards ran,
+by its state's policy for one. A candidate may be a [gate](edge-kinds.md), whose guards answer the check as any edge's do.
 The check runs the [eligibility check](eligibility.md) of each candidate in turn, with the same input, and stops at the
 first that is `Eligible`. Each is a check of its own: it reads the state again, under a deadline of its own, and logs
 its own `check=<id>` lines, while the checks of one choice check share one request: their guards see one `ctx.now()` and
@@ -189,13 +190,14 @@ guard, for an entity that no enclosing call or check holds, and each candidate's
 call or check. A held entity is refused with `ReentrantTransitionException` before the first check starts, and such an
 answer logs nothing.
 
-In [ShipmentFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/shipment/ShipmentFlowTest.java),
+In [ShipmentFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/shipment/ShipmentFlowTest.java),
 the check of a delivery report chooses `DELIVER` once `RETURN` was refused, and moves nothing:
 
 ```java
-Shipment shipment = new Shipment("s3");
+Shipment shipment = new Shipment(new ShipmentId("s3"));
 
-assertThat(shipments.canObserve(shipment, new CarrierReport("delivered"))).chose(DELIVER).from(IN_TRANSIT)
+assertThat(shipments.canObserve(shipment, new CarrierReport(CarrierEvent.DELIVERED)))
+        .chose(DELIVER).from(IN_TRANSIT)
         .rejections().single().isRejectedByGuardNamed(ShipmentGuardsRefs.Returned.NAME);
 assertThat(shipment, Shipment::status).isIn(IN_TRANSIT);
 ```
@@ -255,19 +257,20 @@ the `rejections()` of a `NoneAdmitted` one, each refusal with the view of an
 [eligibility answer](eligibility.md#test-a-check). The outcome of a choice is read with `assertThat(outcome)`:
 `isApplied()` or `isFailed()` with `requestedTransition(id)`, or `isIgnored()` with
 `hasReason(IgnoreReason.NO_CANDIDATE_ADMITTED)` and its `rejections()`. In
-[ShipmentFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.10/graphmaquina-example/src/test/java/io/github/graphmaquina/example/shipment/ShipmentFlowTest.java),
+[ShipmentFlowTest](https://github.com/graphmaquina/graphmaquina/blob/v2.0.11/graphmaquina-example/src/test/java/io/github/graphmaquina/example/shipment/ShipmentFlowTest.java),
 a delivered shipment refuses both candidates with the reason of its policy, and its check admits none:
 
 ```java
-Shipment shipment = new Shipment("s4");
-shipments.observe(shipment, new CarrierReport("delivered"));
+Shipment shipment = new Shipment(new ShipmentId("s4"));
+shipments.observe(shipment, new CarrierReport(CarrierEvent.DELIVERED));
 
 RejectionsAssert<Shipment, ShipmentStatus, ShipmentTransition> rejections =
-        assertThat(shipments.observe(shipment, new CarrierReport("returned"))).isIgnored()
+        assertThat(shipments.observe(shipment, new CarrierReport(CarrierEvent.RETURNED))).isIgnored()
                 .hasReason(IgnoreReason.NO_CANDIDATE_ADMITTED).rejections().hasSize(2);
-rejections.atIndex(0).hasNoTransition().hasReason(Shipments.DELIVERED_POLICY).transition(RETURN);
-rejections.atIndex(1).hasNoTransition().hasReason(Shipments.DELIVERED_POLICY).transition(DELIVER);
-assertThat(shipments.canObserve(shipment, new CarrierReport("returned"))).admittedNone().from(DELIVERED);
+rejections.atIndex(0).hasNoTransition().hasReason(ShipmentRefusal.DELIVERED).transition(RETURN);
+rejections.atIndex(1).hasNoTransition().hasReason(ShipmentRefusal.DELIVERED).transition(DELIVER);
+assertThat(shipments.canObserve(shipment, new CarrierReport(CarrierEvent.RETURNED)))
+        .admittedNone().from(DELIVERED);
 ```
 
 [What each entry point checks](testing.md#what-each-entry-point-checks) lists these views with the others.
